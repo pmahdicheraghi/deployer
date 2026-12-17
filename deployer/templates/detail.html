@@ -63,30 +63,49 @@ function confirmDelete(){
 </script>
 
 <div class="card" id="stats_card" style="display:none;margin-top:16px">
-<div style="font-weight:600;margin-bottom:12px">Resource Usage</div>
-<div class="row">
-<div>
-<div class="bar" style="font-size:13px;margin-bottom:6px"><span>CPU</span><b id="cpu_val">0%</b></div>
-<div style="background:var(--bd);height:8px;border-radius:4px;overflow:hidden">
-<div id="cpu_bar" style="background:var(--ac);height:100%;width:0%;transition:width 0.4s ease"></div>
-</div>
-</div>
-<div>
-<div class="bar" style="font-size:13px;margin-bottom:6px"><span>Memory</span><b id="mem_val">0B / 0B (0%)</b></div>
-<div style="background:var(--bd);height:8px;border-radius:4px;overflow:hidden">
-<div id="mem_bar" style="background:#16a34a;height:100%;width:0%;transition:width 0.4s ease"></div>
-</div>
-</div>
-<div>
-<div class="bar" style="font-size:13px;margin-bottom:6px"><span>Disk</span><b id="disk_val">0B / 0B (0%)</b></div>
-<div style="background:var(--bd);height:8px;border-radius:4px;overflow:hidden">
-<div id="disk_bar" style="background:#8b5cf6;height:100%;width:0%;transition:width 0.4s ease"></div>
-</div>
-</div>
-</div>
+  <div class="bar" style="margin-bottom:12px">
+    <div>
+      <span style="font-weight:600">Container Monitoring</span>
+      <small class="mut" id="stats_meta" style="margin-left:8px"></small>
+    </div>
+    <div class="seg" id="app_range_sel">
+      <button type="button" data-range="1h" class="active" onclick="setAppRange('1h')">1h</button>
+      <button type="button" data-range="6h" onclick="setAppRange('6h')">6h</button>
+      <button type="button" data-range="24h" onclick="setAppRange('24h')">24h</button>
+    </div>
+  </div>
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="lbl">CPU Usage</div>
+      <div class="val" id="cpu_val">-</div>
+      <div class="sub" id="pids_val">-</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Memory</div>
+      <div class="val" id="mem_val">-</div>
+      <div class="sub" id="mem_sub">-</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Network I/O</div>
+      <div class="val" id="net_val">-</div>
+      <div class="sub">Total RX / TX</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Block I/O</div>
+      <div class="val" id="blk_val">-</div>
+      <div class="sub" id="disk_val">Host Disk: -</div>
+    </div>
+  </div>
+  <div class="chart-grid">
+    <div class="chart-box" id="app_cpu_chart"></div>
+    <div class="chart-box" id="app_mem_chart"></div>
+    <div class="chart-box" id="app_net_chart"></div>
+    <div class="chart-box" id="app_blk_chart"></div>
+  </div>
 </div>
 
 <h3>Deploy log</h3><pre id="log">loading…</pre>
+{% include "_charts.html" %}
 <script>
 const name={{ app.name|tojson }}, wasDeploying={{ 'true' if status in ('deploying', 'queued', 'recovering', 'deleting') else 'false' }};
 const ANSI = {
@@ -131,42 +150,73 @@ async function poll(){
 }
 poll();
 
+let appRange = '1h';
+let statsTimer = null;
+
+function setAppRange(r){
+  appRange = r;
+  document.querySelectorAll('#app_range_sel button').forEach(b => {
+    b.classList.toggle('active', b.dataset.range === r);
+  });
+  pollStats();
+}
+
 async function pollStats(){
-  const badge = document.getElementById('st');
-  const st = badge ? badge.textContent.trim() : '';
+  if(statsTimer){ clearTimeout(statsTimer); statsTimer = null; }
   const card = document.getElementById('stats_card');
-  if(st === 'running' || st === 'no-tls'){
-    try {
-      const res = await fetch(`/apps/${name}/stats.json`);
-      const data = await res.json();
-      if(data.stats && data.stats.cpu){
-        const cpuNum = parseFloat(data.stats.cpu) || 0;
-        const memNum = parseFloat(data.stats.mem_perc) || 0;
+  try {
+    const res = await fetch(`/apps/${name}/stats.json?range=${encodeURIComponent(appRange)}`);
+    const data = await res.json();
+    const st = data.stats || {};
+    const hist = data.history || [];
+    const hasLive = Boolean(st.cpu);
 
-        document.getElementById('cpu_val').textContent = data.stats.cpu;
-        document.getElementById('cpu_bar').style.width = Math.min(cpuNum, 100) + '%';
-
-        const perc = data.stats.mem_perc ? ` (${data.stats.mem_perc})` : '';
-        document.getElementById('mem_val').textContent = `${data.stats.mem}${perc}`;
-        const memBar = document.getElementById('mem_bar');
-        memBar.style.width = Math.min(memNum, 100) + '%';
-        memBar.style.background = memNum > 85 ? '#dc2626' : (memNum > 70 ? '#d97706' : '#16a34a');
-
-        if(data.stats.disk){
-          const diskNum = parseFloat(data.stats.disk_perc) || 0;
-          document.getElementById('disk_val').textContent = `${data.stats.disk} (${data.stats.disk_perc})`;
-          const diskBar = document.getElementById('disk_bar');
-          diskBar.style.width = Math.min(diskNum, 100) + '%';
-          diskBar.style.background = diskNum > 85 ? '#dc2626' : (diskNum > 70 ? '#d97706' : '#8b5cf6');
-        }
-
-        if(card) card.style.display = '';
+    if(hasLive || hist.length){
+      if(hasLive){
+        document.getElementById('cpu_val').textContent = st.cpu;
+        document.getElementById('pids_val').textContent = `${st.pids || 0} PID(s)`;
+        document.getElementById('mem_val').textContent = st.mem_perc || fmtPct(st.mem_pct);
+        document.getElementById('mem_sub').textContent = st.mem || `${fmtBytes(st.mem_used_bytes)} / ${fmtBytes(st.mem_limit_bytes)}`;
+        document.getElementById('net_val').textContent = st.net_io || `${fmtBytes(st.net_rx_bytes)} / ${fmtBytes(st.net_tx_bytes)}`;
+        document.getElementById('blk_val').textContent = st.block_io || `${fmtBytes(st.block_read_bytes)} / ${fmtBytes(st.block_write_bytes)}`;
+      } else {
+        const last = hist[hist.length - 1];
+        document.getElementById('cpu_val').textContent = fmtPct(last.cpu_pct);
+        document.getElementById('pids_val').textContent = `${last.pids || 0} PID(s) (last sample)`;
+        document.getElementById('mem_val').textContent = fmtPct(last.mem_pct);
+        document.getElementById('mem_sub').textContent = `${fmtBytes(last.mem_used_bytes)} / ${fmtBytes(last.mem_limit_bytes)}`;
+        document.getElementById('net_val').textContent = `${fmtBytes(last.net_rx_bytes)} / ${fmtBytes(last.net_tx_bytes)}`;
+        document.getElementById('blk_val').textContent = `${fmtBytes(last.block_read_bytes)} / ${fmtBytes(last.block_write_bytes)}`;
       }
-    } catch(e){}
-  } else {
-    if(card) card.style.display = 'none';
-  }
-  setTimeout(pollStats, 4000);
+      if(st.disk){
+        document.getElementById('disk_val').textContent = `Host /data: ${st.disk} (${st.disk_perc})`;
+      }
+      document.getElementById('stats_meta').textContent = `${hist.length} sample(s) in ${data.range || appRange}`;
+
+      renderTimeChart('app_cpu_chart', hist, [
+        { key: 'cpu_pct', label: 'CPU', color: '#2563eb' }
+      ], { title: 'CPU Usage (%)', format: fmtPct, minMax: 5 });
+
+      renderTimeChart('app_mem_chart', hist, [
+        { key: 'mem_used_bytes', label: 'Memory', color: '#16a34a' }
+      ], { title: 'Memory Usage', format: fmtBytes });
+
+      renderTimeChart('app_net_chart', hist, [
+        { key: 'net_rx_rate', label: 'RX', color: '#0ea5e9' },
+        { key: 'net_tx_rate', label: 'TX', color: '#f59e0b' }
+      ], { title: 'Network I/O Rate', format: fmtRate });
+
+      renderTimeChart('app_blk_chart', hist, [
+        { key: 'block_read_rate', label: 'Read', color: '#8b5cf6' },
+        { key: 'block_write_rate', label: 'Write', color: '#ec4899' }
+      ], { title: 'Block I/O Rate', format: fmtRate });
+
+      if(card) card.style.display = '';
+    } else if(card){
+      card.style.display = 'none';
+    }
+  } catch(e){}
+  statsTimer = setTimeout(pollStats, 10000);
 }
 pollStats();
 </script>

@@ -1,10 +1,71 @@
 """Docker operations; secrets are passed without logging argument lists."""
 import json
 import os
+import re
 import socket
 
 from .git import parse_env
 from .commands import CommandError, redact
+
+_SIZE_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]+)?\s*$")
+_SIZE_UNITS = {
+    "": 1, "b": 1,
+    "kb": 1000, "mb": 1000**2, "gb": 1000**3, "tb": 1000**4,
+    "k": 1024, "kib": 1024, "m": 1024**2, "mib": 1024**2,
+    "g": 1024**3, "gib": 1024**3, "t": 1024**4, "tib": 1024**4,
+}
+
+
+def parse_bytes(text):
+    if not text:
+        return 0
+    match = _SIZE_RE.fullmatch(str(text))
+    if not match:
+        return 0
+    factor = _SIZE_UNITS.get((match.group(2) or "").casefold())
+    if not factor:
+        return 0
+    return int(float(match.group(1)) * factor)
+
+
+def _parse_pct(text):
+    cleaned = str(text or "").strip().rstrip("%")
+    try:
+        return float(cleaned)
+    except ValueError:
+        return 0.0
+
+
+def _parse_pair(text):
+    left, _, right = str(text or "").partition("/")
+    return parse_bytes(left), parse_bytes(right)
+
+
+def _parse_stat_record(data):
+    mem_used, mem_limit = _parse_pair(data.get("MemUsage", ""))
+    net_rx, net_tx = _parse_pair(data.get("NetIO", ""))
+    block_read, block_write = _parse_pair(data.get("BlockIO", ""))
+    try:
+        pids = int(str(data.get("PIDs", "0")).strip())
+    except ValueError:
+        pids = 0
+    return {
+        "container": data.get("Name", ""),
+        "cpu": data.get("CPUPerc", "0%"),
+        "mem": data.get("MemUsage", "0B / 0B"),
+        "mem_perc": data.get("MemPerc", "0%"),
+        "net_io": data.get("NetIO", "0B / 0B"),
+        "block_io": data.get("BlockIO", "0B / 0B"),
+        "cpu_pct": _parse_pct(data.get("CPUPerc")),
+        "mem_used_bytes": mem_used,
+        "mem_limit_bytes": mem_limit,
+        "mem_pct": _parse_pct(data.get("MemPerc")),
+        "net_rx_bytes": net_rx,
+        "net_tx_bytes": net_tx,
+        "block_read_bytes": block_read,
+        "block_write_bytes": block_write,
+        "pids": pids,
+    }
 
 
 class Docker:
@@ -213,9 +274,27 @@ class Docker:
 
     def stats(self, container):
         text = self.runner.run(["docker", "stats", "--no-stream", "--format", "{{json .}}", container],
-                               timeout=3, check=False, description="container statistics")
+                               timeout=5, check=False, description="container statistics")
         try:
             data = json.loads(text)
-            return {"cpu": data["CPUPerc"], "mem": data["MemUsage"], "mem_perc": data["MemPerc"]}
-        except (ValueError, KeyError):
+            if not isinstance(data, dict) or "CPUPerc" not in data:
+                return {}
+            return _parse_stat_record(data)
+        except (ValueError, KeyError, TypeError):
             return {}
+
+    def all_stats(self):
+        text = self.runner.run(["docker", "stats", "--no-stream", "--format", "{{json .}}"],
+                               timeout=10, check=False, description="all container statistics")
+        items = []
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(data, dict) and data.get("Name"):
+                items.append(_parse_stat_record(data))
+        return items

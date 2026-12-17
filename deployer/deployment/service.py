@@ -10,9 +10,10 @@ from .logs import BoundedLog
 
 
 class DeploymentService:
-    def __init__(self, settings, apps, jobs, repository, docker, router):
+    def __init__(self, settings, apps, jobs, repository, docker, router, metrics=None):
         self.settings, self.apps, self.jobs = settings, apps, jobs
         self.repository, self.docker, self.router = repository, docker, router
+        self.metrics = metrics
         self.readiness = wait_ready
 
     @contextmanager
@@ -219,6 +220,8 @@ class DeploymentService:
             log.flush()
             log.seek(0)
             log.truncate(0)
+            if self.metrics is not None:
+                self.metrics.delete_app(job.name)
             self.apps.remove(job.name)
         elif active:
             self.docker.action(job.kind, active["container"], log)

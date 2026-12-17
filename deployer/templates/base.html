@@ -9,7 +9,7 @@
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
 header{border-bottom:1px solid var(--bd);padding:12px 24px;display:flex;justify-content:space-between;align-items:center}
 header a{color:var(--fg);text-decoration:none;font-weight:600}
-main{max-width:920px;margin:24px auto;padding:0 16px}
+main{max-width:1040px;margin:24px auto;padding:0 16px}
 a{color:var(--ac)} table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--bd)}
 th{color:var(--mut);font-weight:500;font-size:13px}
@@ -17,6 +17,25 @@ th{color:var(--mut);font-weight:500;font-size:13px}
 .btn{background:var(--ac);color:#fff;border:0;border-radius:6px;padding:7px 14px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block}
 .btn.ghost{background:transparent;color:var(--fg);border:1px solid var(--bd)}
 .btn.danger{background:#dc2626}
+.btn.sm{padding:4px 10px;font-size:13px}
+.seg{display:inline-flex;border:1px solid var(--bd);border-radius:6px;overflow:hidden}
+.seg button{background:transparent;color:var(--mut);border:0;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer}
+.seg button.active{background:var(--ac);color:#fff}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:12px}
+.kpi .lbl{font-size:12px;color:var(--mut);margin-bottom:4px}
+.kpi .val{font-size:18px;font-weight:700;line-height:1.25}
+.kpi .sub{font-size:12px;color:var(--mut);margin-top:4px}
+.chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}
+.chart-box{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:12px;position:relative}
+.chart-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.chart-title{font-weight:600;font-size:14px}
+.chart-meta{font-size:12px;color:var(--mut)}
+.chart-svg{width:100%;height:auto;display:block;overflow:visible}
+.chart-tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 4px 12px #00000022;display:none;z-index:10;white-space:nowrap}
+tr.clickable{cursor:pointer}
+tr.clickable:hover{background:#88888811}
+tr.selected-row{background:#2563eb14}
 input,select,textarea{width:100%;padding:8px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
 label{display:block;margin:12px 0 4px;font-weight:500}
 small,.mut{color:var(--mut)}
@@ -33,6 +52,7 @@ form.inline{display:inline} code{background:var(--card);padding:1px 5px;border-r
 <a href="/">🚀 Deployer</a>
 {% if session.get('auth') %}
 <a href="/" style="font-weight:400;margin-left:8px">Apps</a>
+<a href="/monitoring" style="font-weight:400">Monitoring</a>
 <a href="/networks" style="font-weight:400">Networks</a>
 <a href="/volumes" style="font-weight:400">Volumes</a>
 {% endif %}

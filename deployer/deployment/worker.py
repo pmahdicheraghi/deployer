@@ -2,13 +2,16 @@
 import os
 import signal
 import sys
+import threading
 import time
 from contextlib import contextmanager
 
 
 class Worker:
-    def __init__(self, service, apps, jobs):
+    def __init__(self, service, apps, jobs, collector=None, sample_interval=30):
         self.service, self.apps, self.jobs = service, apps, jobs
+        self.collector = collector
+        self.sample_interval = sample_interval
 
     def step(self):
         job = self.jobs.claim()
@@ -81,9 +84,26 @@ def main():
             except Exception:
                 services["router"].restore(snapshot, sys.stdout)
                 raise
-        while not stopping:
-            if not worker.step():
-                time.sleep(.5)
+        stop_metrics = threading.Event()
+        metrics_thread = None
+        if worker.collector is not None:
+            def collect_loop():
+                while not stop_metrics.is_set():
+                    try:
+                        worker.collector.collect_once()
+                    except Exception as error:
+                        print(f"Metrics sampling failed: {error}", file=sys.stderr)
+                    stop_metrics.wait(worker.sample_interval)
+            metrics_thread = threading.Thread(target=collect_loop, name="metrics-sampler", daemon=True)
+            metrics_thread.start()
+        try:
+            while not stopping:
+                if not worker.step():
+                    time.sleep(.5)
+        finally:
+            stop_metrics.set()
+            if metrics_thread is not None:
+                metrics_thread.join(timeout=5)
 
 
 if __name__ == "__main__":

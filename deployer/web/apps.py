@@ -6,6 +6,7 @@ from flask import Blueprint, abort, flash, jsonify, redirect, render_template, r
 
 from . import services
 from .auth import login_required
+from .monitoring import downsample, parse_range
 from .validation import validate
 from deployer.integrations.commands import redact
 from deployer.integrations.git import parse_env
@@ -132,10 +133,18 @@ def log_json(name):
 @login_required
 def stats_json(name):
     app = get_app(name)
-    stats = services()["docker"].stats(app["active"]["container"]) if app["active"] else {}
-    total, used, _ = shutil.disk_usage(services()["settings"].data_dir)
-    stats.update(disk=f"{used / 1024**3:.1f} GB / {total / 1024**3:.1f} GB", disk_perc=f"{used / total * 100:.1f}%")
-    return jsonify(stats=stats)
+    svc = services()
+    stats = svc["docker"].stats(app["active"]["container"]) if app["active"] and hasattr(svc["docker"], "stats") else {}
+    total, used, _ = shutil.disk_usage(svc["settings"].data_dir)
+    stats.update(
+        disk=f"{used / 1024**3:.1f} GB / {total / 1024**3:.1f} GB",
+        disk_perc=f"{used / total * 100:.1f}%",
+        disk_used_bytes=used,
+        disk_total_bytes=total,
+    )
+    range_key, window = parse_range(request.args.get("range"), default="1h")
+    history = svc["metrics"].container_history(time.time() - window, app_name=name)
+    return jsonify(stats=stats, history=downsample(history), range=range_key)
 
 
 @bp.app_template_filter("timestamp")

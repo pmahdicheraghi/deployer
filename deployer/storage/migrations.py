@@ -16,6 +16,17 @@ def migrate(conn, directory, base_domain=""):
         "payload TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL)",
         "CREATE TABLE IF NOT EXISTS networks (name TEXT PRIMARY KEY, created_at REAL NOT NULL)",
         "CREATE TABLE IF NOT EXISTS image_resources (image_id TEXT NOT NULL, reference TEXT NOT NULL, PRIMARY KEY(image_id,reference))",
+        "CREATE TABLE IF NOT EXISTS system_metrics (ts REAL PRIMARY KEY, cpu_pct REAL NOT NULL, "
+        "cpu_count INTEGER NOT NULL DEFAULT 1, mem_used_bytes INTEGER NOT NULL, mem_total_bytes INTEGER NOT NULL, "
+        "disk_used_bytes INTEGER NOT NULL, disk_total_bytes INTEGER NOT NULL, "
+        "load1 REAL NOT NULL DEFAULT 0, load5 REAL NOT NULL DEFAULT 0, load15 REAL NOT NULL DEFAULT 0)",
+        "CREATE TABLE IF NOT EXISTS container_metrics (ts REAL NOT NULL, container TEXT NOT NULL, "
+        "app_name TEXT NOT NULL DEFAULT '', cpu_pct REAL NOT NULL, mem_used_bytes INTEGER NOT NULL, "
+        "mem_limit_bytes INTEGER NOT NULL, mem_pct REAL NOT NULL, net_rx_bytes INTEGER NOT NULL DEFAULT 0, "
+        "net_tx_bytes INTEGER NOT NULL DEFAULT 0, block_read_bytes INTEGER NOT NULL DEFAULT 0, "
+        "block_write_bytes INTEGER NOT NULL DEFAULT 0, pids INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(container,ts))",
+        "CREATE INDEX IF NOT EXISTS container_metrics_app_ts ON container_metrics(app_name, ts)",
+        "CREATE INDEX IF NOT EXISTS container_metrics_ts ON container_metrics(ts)",
         "CREATE UNIQUE INDEX IF NOT EXISTS pending_deploy ON jobs(name) "
         "WHERE kind='deploy' AND state='pending'",
     ):
