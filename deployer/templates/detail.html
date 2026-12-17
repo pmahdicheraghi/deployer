@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block body %}
-<div class="bar"><h2 style="margin:0">{{ app.name }} <span id="st" class="badge {{ status }}">{{ status }}</span></h2>
+<div class="bar" style="margin-bottom:16px"><h2 style="margin:0">{{ app.name }} <span id="st" class="badge {{ status }}">{{ status }}</span></h2>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
 <form method="post" action="/apps/{{ app.name }}/deploy" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn">Deploy now</button></form>
 <form method="post" action="/apps/{{ app.name }}/restart" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn ghost">Restart</button></form>
@@ -16,20 +16,12 @@
 </form>
 </div></div>
 
-{# Panels use "tab-" ids so the URL hash (#deployments) selects a tab without scrolling. #}
-<nav class="tabs" role="tablist" id="app_tabs">
-  <a href="#overview" role="tab" data-tab="overview">Overview</a>
-  <a href="#deployments" role="tab" data-tab="deployments">Deployments <span class="tab-live" id="tab_live" hidden title="Job in progress"></span></a>
-  <a href="#logs" role="tab" data-tab="logs">Live logs</a>
-  <a href="#monitoring" role="tab" data-tab="monitoring">Monitoring</a>
-</nav>
-
-<section class="tab-panel" id="tab-overview" role="tabpanel">
-<div class="card">
+{# Overview stays visible above the tabs; panels use "tab-" ids so #deployments selects a tab without scrolling. #}
+<div class="card overview-card" id="overview_card">
 {% if app.is_public is defined and not app.is_public %}
 <p><b>Access:</b> <span class="badge">Internal Service</span> <span class="mut">(No public URL)</span></p>
 <p><b>Internal Hostname:</b> <code>{{ app.name }}</code> &nbsp;|&nbsp; <b>Port:</b> <code>{{ app.port }}</code> &nbsp;|&nbsp; <b>Network:</b> <a href="/networks"><code>{{ app.network or 'web' }}</code></a></p>
-<small class="mut">Connect from other containers on <code>{{ app.network or 'web' }}</code> using host <code>{{ app.name }}</code> and port <code>{{ app.port }}</code>.</small>
+<p><small class="mut">Connect from other containers on <code>{{ app.network or 'web' }}</code> using host <code>{{ app.name }}</code> and port <code>{{ app.port }}</code>.</small></p>
 {% else %}
 <p><b>URL:</b> <a href="https://{{ app.active_domain }}" target="_blank" rel="noopener">https://{{ app.active_domain }}</a></p>
 {% if app.active and app.domain != app.active_domain %}<p class="mut">Saved domain: {{ app.domain }}. Deploy to apply; the current route remains active.</p>{% endif %}
@@ -55,13 +47,18 @@
 <p><b>Repo:</b> {{ app.repo_url }} <span class="mut">({{ app.branch }})</span></p>
 <p><b>Webhook URL:</b> <code>{{ webhook }}</code></p>
 <p><b>Webhook secret:</b> <code>{{ app.secret }}</code></p>
-<small>{% if app.provider == 'github' %}GitHub → Settings → Webhooks: content type <code>application/json</code>, paste the secret, "Just the push event".
-{% else %}GitLab → Settings → Webhooks: paste the secret as "Secret token", enable "Push events".{% endif %}</small>
+<p><small>{% if app.provider == 'github' %}GitHub → Settings → Webhooks: content type <code>application/json</code>, paste the secret, "Just the push event".
+{% else %}GitLab → Settings → Webhooks: paste the secret as "Secret token", enable "Push events".{% endif %}</small></p>
 {% endif %}
 </div>
-</section>
 
-<section class="tab-panel" id="tab-deployments" role="tabpanel" hidden>
+<nav class="tabs" role="tablist" id="app_tabs">
+  <a href="#deployments" role="tab" data-tab="deployments">Deployments <span class="tab-live" id="tab_live" hidden title="Job in progress"></span></a>
+  <a href="#logs" role="tab" data-tab="logs">Live logs</a>
+  <a href="#monitoring" role="tab" data-tab="monitoring">Monitoring</a>
+</nav>
+
+<section class="tab-panel" id="tab-deployments" role="tabpanel">
 <div class="card" id="progress_card" style="display:none">
   <div class="bar">
     <div>
@@ -77,17 +74,17 @@
 </div>
 
 <div class="bar" style="margin-bottom:8px">
-  <h3 style="margin:0">Deploy log</h3>
+  <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">
+    <h3 style="margin:0">Last deploy log</h3>
+    <small class="mut" id="log_job_meta"></small>
+  </div>
   <small class="mut" id="log_status"></small>
 </div>
 <div id="log" class="log-wrap">loading…</div>
 
-<div class="card" id="jobs_card" style="display:none;margin-top:16px">
-  <div class="bar" style="margin-bottom:10px">
-    <h3 style="margin:0">Job history</h3>
-    <small class="mut">Latest operations for {{ app.name }} · click a row to open its log</small>
-  </div>
-  <div style="overflow-x:auto">
+<details class="card" id="jobs_card" style="display:none;margin-top:16px">
+  <summary style="cursor:pointer;font-weight:600">Job history <small class="mut" id="jobs_count" style="font-weight:400"></small></summary>
+  <div style="overflow-x:auto;margin-top:10px">
     <table>
       <thead>
         <tr><th>Job</th><th>Operation</th><th>Status</th><th>Stage</th><th>Ref</th><th>Duration</th><th>Started</th><th>Error</th></tr>
@@ -95,7 +92,7 @@
       <tbody id="jobs_body"></tbody>
     </table>
   </div>
-</div>
+</details>
 </section>
 
 <section class="tab-panel" id="tab-logs" role="tabpanel" hidden>
@@ -191,7 +188,7 @@ const ANSI = {
 };
 
 /* ---------- Tabs ---------- */
-const TABS = ['overview', 'deployments', 'logs', 'monitoring'];
+const TABS = ['deployments', 'logs', 'monitoring'];
 let activeTab = null;
 
 function tabFromHash(){
@@ -200,7 +197,7 @@ function tabFromHash(){
 }
 
 function showTab(tab){
-  if(!TABS.includes(tab)) tab = 'overview';
+  if(!TABS.includes(tab)) tab = 'deployments';
   const changed = tab !== activeTab;
   activeTab = tab;
   document.querySelectorAll('#app_tabs [data-tab]').forEach(a => {
@@ -210,7 +207,10 @@ function showTab(tab){
   });
   TABS.forEach(t => { document.getElementById('tab-' + t).hidden = t !== tab; });
   if(!changed) return;
-  if(tab === 'deployments' && lastPollData) renderDeployments(lastPollData, true);
+  if(tab === 'deployments'){
+    if(lastPollData && lastPollData.log !== undefined) renderDeployments(lastPollData, true);
+    else poll();
+  }
   if(tab === 'monitoring') pollStats();
   if(tab === 'logs') pollRuntime();
 }
@@ -223,7 +223,7 @@ document.querySelectorAll('#app_tabs [data-tab]').forEach(a => {
     showTab(a.dataset.tab);
   });
 });
-window.addEventListener('hashchange', () => showTab(tabFromHash() || 'overview'));
+window.addEventListener('hashchange', () => showTab(tabFromHash() || 'deployments'));
 
 /* ---------- Log rendering ---------- */
 function ansiToHtml(str) {
@@ -302,9 +302,22 @@ function deployStages(){
 let lastPollData = null;
 let serverOffsetSec = 0;
 let lastLogRender = null;
-let logJobKeys = new Set();
+let lastJobTitle = '';
+let lastStepperSig = null;
+let lastJobsSig = null;
 // Only user clicks are recorded; default open/closed state is recomputed each render.
 const toggleOverrides = new Map();
+
+function updateProgressTimer(job){
+  if(!job) return;
+  const isLive = job.state === 'running' || job.state === 'pending';
+  const nowServer = (Date.now() / 1000) - serverOffsetSec;
+  const baseTs = job.started_at || job.created_at;
+  const elapsed = job.finished_at && !isLive
+    ? (job.finished_at - baseTs)
+    : (baseTs ? nowServer - baseTs : 0);
+  document.getElementById('prog_timer').textContent = fmtTimer(elapsed);
+}
 
 function renderStepper(data){
   const card = document.getElementById('progress_card');
@@ -313,24 +326,24 @@ function renderStepper(data){
   const latestDeploy = active || jobs.find(j => j.kind === 'deploy');
   if(!latestDeploy){
     card.style.display = 'none';
+    lastStepperSig = null;
     return;
   }
   card.style.display = '';
-  const isLive = latestDeploy.state === 'running' || latestDeploy.state === 'pending';
-  const nowServer = (Date.now() / 1000) - serverOffsetSec;
-  const baseTs = latestDeploy.started_at || latestDeploy.created_at;
-  const elapsed = latestDeploy.finished_at && !isLive
-    ? (latestDeploy.finished_at - baseTs)
-    : (baseTs ? nowServer - baseTs : 0);
+  updateProgressTimer(latestDeploy);
+
+  const sig = [latestDeploy.id, latestDeploy.kind, latestDeploy.state, latestDeploy.stage, latestDeploy.summary || ''].join('\0');
+  if(sig === lastStepperSig) return;
+  lastStepperSig = sig;
 
   document.getElementById('prog_title').textContent = `Job #${latestDeploy.id} · ${latestDeploy.kind}`;
   document.getElementById('prog_sub').textContent = latestDeploy.summary ? `(${latestDeploy.summary})` : '';
   const pBadge = document.getElementById('prog_badge');
   pBadge.textContent = latestDeploy.state;
   pBadge.className = 'badge ' + latestDeploy.state;
-  document.getElementById('prog_timer').textContent = fmtTimer(elapsed);
 
   const stepper = document.getElementById('prog_stepper');
+  const isLive = latestDeploy.state === 'running' || latestDeploy.state === 'pending';
   if(latestDeploy.kind !== 'deploy'){
     stepper.innerHTML = `<span class="step-pill ${latestDeploy.state === 'failed' ? 'error' : (isLive ? 'active' : 'done')}">${escHtml(latestDeploy.kind)} (${escHtml(latestDeploy.stage)})</span>`;
     return;
@@ -356,57 +369,101 @@ function renderStepper(data){
   }).join('');
 }
 
-function parseLogJobs(raw){
+function parseLastDeploy(raw){
   const clean = normalizeCarriageReturns(raw);
   const lines = clean.split('\n');
-  const jobs = [];
-  let curJob = null;
+  let startIdx = 0;
+  let endIdx = lines.length;
+  for(let i = lines.length - 1; i >= 0; i--){
+    if(/^Job \d+: deploy\b/.test(lines[i])){ startIdx = i; break; }
+  }
+  for(let i = startIdx + 1; i < lines.length; i++){
+    if(/^Job \d+: /.test(lines[i])){ endIdx = i; break; }
+  }
+  let jobTitle = '';
+  const steps = [];
   let curStep = null;
-
-  function ensureJob(title, key){
-    curJob = { title, key, steps: [], hasError: false, succeeded: false };
-    jobs.push(curJob);
-    curStep = null;
-  }
   function ensureStep(title, key){
-    if(!curJob) ensureJob('Output', 'preamble');
     curStep = { title, key, lines: [], hasError: false };
-    curJob.steps.push(curStep);
+    steps.push(curStep);
   }
-
-  lines.forEach(line => {
-    const jobMatch = line.match(/^Job (\d+): (\w+)/);
-    if(jobMatch){
-      ensureJob(line, `job-${jobMatch[1]}`);
-      return;
+  for(let i = startIdx; i < endIdx; i++){
+    const line = lines[i];
+    if(i === startIdx && /^Job \d+: \w+/.test(line)){
+      jobTitle = line;
+      continue;
     }
     if(line.startsWith('$ ')){
       const title = line.slice(2).trim();
-      const idx = curJob ? curJob.steps.length : 0;
-      ensureStep(title, `${curJob ? curJob.key : 'pre'}-s${idx}-${title}`);
-      return;
+      ensureStep(title, `s${steps.length}-${title}`);
+      continue;
     }
     if(line.startsWith('Readiness: ')){
-      const idx = curJob ? curJob.steps.length : 0;
-      ensureStep('Readiness check', `${curJob ? curJob.key : 'pre'}-s${idx}-readiness`);
+      ensureStep('Readiness check', `s${steps.length}-readiness`);
     }
-    if(!curStep) ensureStep('Details', `${curJob ? curJob.key : 'pre'}-details`);
+    if(!curStep) ensureStep('Details', `s${steps.length}-details`);
     if(line !== '' || curStep.lines.length > 0){
       curStep.lines.push(line);
-      if(isErrorLine(line)){
-        curStep.hasError = true;
-        if(curJob) curJob.hasError = true;
-      }
-      if(line.startsWith('Deployment succeeded:') && curJob){
-        curJob.succeeded = true;
-      }
+      if(isErrorLine(line)) curStep.hasError = true;
     }
-  });
-  return jobs;
+  }
+  return { jobTitle, steps };
+}
+
+function renderStepLinesHtml(lines){
+  return lines.map(l => {
+    const rendered = ansiToHtml(l) || ' ';
+    return isErrorLine(l) ? `<div class="log-err">${rendered}</div>` : rendered;
+  }).join('\n');
+}
+
+function stepVisuals(step, isLast, isActive, totalSteps){
+  const stepOpen = toggleOverrides.has(step.key)
+    ? toggleOverrides.get(step.key)
+    : (step.hasError || (isLast && isActive) || totalSteps <= 2);
+  const stepCls = step.hasError ? 'error' : (isLast && isActive ? 'active' : 'done');
+  const icon = step.hasError ? '✗' : (isLast && isActive ? '●' : '✓');
+  return { stepOpen, stepCls, icon };
+}
+
+function buildStepElement(step, isLast, isActive, totalSteps){
+  const { stepOpen, stepCls, icon } = stepVisuals(step, isLast, isActive, totalSteps);
+  const det = document.createElement('details');
+  det.className = `log-step ${stepCls}`;
+  det.dataset.key = step.key;
+  det.open = stepOpen;
+  det.innerHTML = `<summary><span>${icon} ${escHtml(step.title)}</span><small>${step.lines.length} line(s)</small></summary>` +
+    `<div class="log-lines">${renderStepLinesHtml(step.lines)}</div>`;
+  det._raw = step.lines.join('\n');
+  det._count = step.lines.length;
+  det._cls = stepCls;
+  return det;
+}
+
+function updateStepElement(det, step, isLast, isActive, totalSteps){
+  const { stepOpen, stepCls, icon } = stepVisuals(step, isLast, isActive, totalSteps);
+  if(det._cls !== stepCls){
+    det.className = `log-step ${stepCls}`;
+    det.querySelector('summary > span').textContent = `${icon} ${step.title}`;
+    det._cls = stepCls;
+  }
+  if(!toggleOverrides.has(step.key)) det.open = stepOpen;
+  const stepRaw = step.lines.join('\n');
+  if(det._raw === stepRaw) return;
+  const linesEl = det.querySelector('.log-lines');
+  det.querySelector('summary > small').textContent = `${step.lines.length} line(s)`;
+  if(stepRaw.startsWith(det._raw + '\n') && det._count > 0){
+    linesEl.insertAdjacentHTML('beforeend', '\n' + renderStepLinesHtml(step.lines.slice(det._count)));
+  } else {
+    linesEl.innerHTML = renderStepLinesHtml(step.lines);
+  }
+  det._raw = stepRaw;
+  det._count = step.lines.length;
 }
 
 function renderLogSections(raw, activeStatus, force){
   const el = document.getElementById('log');
+  const metaEl = document.getElementById('log_job_meta');
   // Re-rendering identical output every poll would reset text selection and scroll.
   const signature = activeStatus + '\u0000' + (raw || '');
   if(!force && signature === lastLogRender) return;
@@ -415,46 +472,39 @@ function renderLogSections(raw, activeStatus, force){
   const atBottom = el.scrollHeight - el.scrollTop <= el.clientHeight + 40;
   const trimmed = (raw || '').trim();
   if(!trimmed || trimmed === '(no deploys yet)'){
+    metaEl.textContent = '';
     el.textContent = trimmed || '(no deploys yet)';
-    logJobKeys = new Set();
     return;
   }
 
-  const jobs = parseLogJobs(raw);
-  logJobKeys = new Set(jobs.map(j => j.key));
+  const { jobTitle, steps } = parseLastDeploy(raw);
+  if(jobTitle !== lastJobTitle){
+    toggleOverrides.clear();
+    lastJobTitle = jobTitle;
+  }
+  metaEl.textContent = jobTitle;
+  if(!steps.length){
+    el.textContent = jobTitle || '(no deploys yet)';
+    return;
+  }
+
   const isActive = ACTIVE_STATUSES.includes(activeStatus);
-  const html = jobs.map((job, ji) => {
-    const isLatestJob = ji === jobs.length - 1;
-    const jobOpen = toggleOverrides.has(job.key)
-      ? toggleOverrides.get(job.key)
-      : (isLatestJob || job.hasError);
-    const jobStatus = job.hasError
-      ? '<span class="badge failed">failed</span>'
-      : (job.succeeded ? '<span class="badge done">done</span>'
-        : (isLatestJob && isActive ? '<span class="badge deploying">running</span>' : ''));
+  const existing = Array.from(el.children);
+  const canPatch = !force && existing.length > 0 && existing.length <= steps.length &&
+    existing.every((node, i) => node.dataset && node.dataset.key === steps[i].key);
 
-    const stepsHtml = job.steps.map((step, si) => {
-      const isLastStep = isLatestJob && si === job.steps.length - 1;
-      const stepOpen = toggleOverrides.has(step.key)
-        ? toggleOverrides.get(step.key)
-        : (step.hasError || (isLastStep && isActive) || (isLatestJob && job.steps.length <= 2));
-      const stepCls = step.hasError ? 'error' : (isLastStep && isActive ? 'active' : 'done');
-      const icon = step.hasError ? '✗' : (isLastStep && isActive ? '●' : '✓');
-      const linesHtml = step.lines.map(l => {
-        const rendered = ansiToHtml(l) || ' ';
-        return isErrorLine(l) ? `<div class="log-err">${rendered}</div>` : rendered;
-      }).join('\n');
-      return `<details class="log-step ${stepCls}" data-key="${escHtml(step.key)}" ${stepOpen ? 'open' : ''}>` +
-        `<summary><span>${icon} ${escHtml(step.title)}</span><small>${step.lines.length} line(s)</small></summary>` +
-        `<div class="log-lines">${linesHtml}</div></details>`;
-    }).join('');
-
-    return `<details class="log-job" data-key="${escHtml(job.key)}" ${jobOpen ? 'open' : ''}>` +
-      `<summary><span>${escHtml(job.title)}</span><span>${jobStatus}</span></summary>` +
-      `<div class="log-job-body">${stepsHtml}</div></details>`;
-  }).join('');
-
-  el.innerHTML = html;
+  if(!canPatch){
+    el.innerHTML = '';
+    steps.forEach((step, si) => {
+      el.appendChild(buildStepElement(step, si === steps.length - 1, isActive, steps.length));
+    });
+  } else {
+    steps.forEach((step, si) => {
+      const isLast = si === steps.length - 1;
+      if(existing[si]) updateStepElement(existing[si], step, isLast, isActive, steps.length);
+      else el.appendChild(buildStepElement(step, isLast, isActive, steps.length));
+    });
+  }
   if(atBottom) el.scrollTop = el.scrollHeight;
 }
 
@@ -468,46 +518,45 @@ document.getElementById('log').addEventListener('click', e => {
   if(det && det.dataset.key) toggleOverrides.set(det.dataset.key, !det.open);
 });
 
-function openJobLog(id){
-  const key = `job-${id}`;
-  toggleOverrides.set(key, true);
-  if(lastPollData) renderLogSections(lastPollData.log, lastPollData.status, true);
-  const det = document.querySelector(`#log details[data-key="${key}"]`);
-  if(det) det.scrollIntoView({block: 'nearest', behavior: 'smooth'});
-}
-
 function renderJobsTable(data){
   const card = document.getElementById('jobs_card');
   const tbody = document.getElementById('jobs_body');
   const jobs = data.jobs || [];
   if(!jobs.length){
     card.style.display = 'none';
+    lastJobsSig = null;
     return;
   }
   card.style.display = '';
+  document.getElementById('jobs_count').textContent = `(${jobs.length})`;
+  if(!card.open) return;
+
+  const sig = jobs.map(j => `${j.id}:${j.state}:${j.stage}:${j.finished_at || 0}:${j.error || ''}`).join('|');
+  if(sig === lastJobsSig) return;
+  lastJobsSig = sig;
+
   const nowServer = (Date.now() / 1000) - serverOffsetSec;
   tbody.innerHTML = jobs.map(j => {
     const start = j.started_at || j.created_at;
+    const isRunning = j.state === 'running' && start;
     const dur = j.finished_at && start
       ? fmtDuration(j.finished_at - start)
-      : (j.state === 'running' && start ? fmtDuration(nowServer - start) : '-');
-    const hasLog = logJobKeys.has(`job-${j.id}`);
-    return `<tr${hasLog ? ` class="clickable" data-job="${Number(j.id)}"` : ''}>` +
+      : (isRunning ? fmtDuration(nowServer - start) : '-');
+    return `<tr>` +
       `<td><code>#${escHtml(j.id)}</code></td>` +
       `<td><b>${escHtml(j.kind)}</b></td>` +
       `<td><span class="badge ${escHtml(j.state)}">${escHtml(j.state)}</span></td>` +
       `<td><code>${escHtml(j.stage)}</code></td>` +
       `<td>${j.summary ? `<code>${escHtml(j.summary)}</code>` : '<span class="mut">-</span>'}</td>` +
-      `<td style="font-variant-numeric:tabular-nums">${escHtml(dur)}</td>` +
+      `<td style="font-variant-numeric:tabular-nums"${isRunning ? ` data-dur-start="${Number(start)}"` : ''}>${escHtml(dur)}</td>` +
       `<td class="mut">${escHtml(fmtDateTime(j.started_at || j.created_at))}</td>` +
       `<td style="max-width:260px;word-break:break-word">${j.error ? `<span style="color:#dc2626">${escHtml(j.error)}</span>` : '<span class="mut">-</span>'}</td>` +
       `</tr>`;
   }).join('');
 }
 
-document.getElementById('jobs_body').addEventListener('click', e => {
-  const row = e.target.closest('tr[data-job]');
-  if(row) openJobLog(row.dataset.job);
+document.getElementById('jobs_card').addEventListener('toggle', () => {
+  if(lastPollData && document.getElementById('jobs_card').open) renderJobsTable(lastPollData);
 });
 
 function renderDeployments(data, force){
@@ -518,13 +567,18 @@ function renderDeployments(data, force){
 
 /* ---------- Polling ---------- */
 let logTimer = null;
+let pollSeq = 0;
 let sawActive = wasDeploying;
 async function poll(){
   if(logTimer){ clearTimeout(logTimer); logTimer = null; }
+  if(document.hidden) return;
+  const seq = ++pollSeq;
+  const wantSummary = activeTab !== 'deployments';
   try{
-    const res = await fetch(`/apps/${name}/log.json`);
+    const res = await fetch(`/apps/${name}/log.json${wantSummary ? '?summary=1' : ''}`);
     if(res.status === 404){ location.href = '/'; return; }  // app was deleted
     const d = await res.json();
+    if(seq !== pollSeq) return;
     lastPollData = d;
     if(d.now) serverOffsetSec = (Date.now() / 1000) - d.now;
 
@@ -536,7 +590,7 @@ async function poll(){
 
     const active = ACTIVE_STATUSES.includes(d.status);
     document.getElementById('tab_live').hidden = !active;
-    if(activeTab === 'deployments') renderDeployments(d);
+    if(activeTab === 'deployments' && d.log !== undefined) renderDeployments(d);
     if(active) sawActive = true;
     document.getElementById('log_status').textContent = active ? 'Streaming live…' : 'Idle';
     if(active){
@@ -544,19 +598,25 @@ async function poll(){
     } else if(sawActive){
       location.reload();  // refresh action buttons/overview; the #tab hash survives
     } else {
-      logTimer = setTimeout(poll, 10000);
+      logTimer = setTimeout(poll, activeTab === 'deployments' ? 10000 : 15000);
     }
   } catch(e){
-    logTimer = setTimeout(poll, 3000);
+    if(seq === pollSeq) logTimer = setTimeout(poll, 3000);
   }
 }
 
 setInterval(() => {
-  if(!lastPollData || activeTab !== 'deployments') return;
+  if(document.hidden || !lastPollData || activeTab !== 'deployments') return;
   const active = lastPollData.active_job;
   if(active && (active.state === 'running' || active.state === 'pending')){
-    renderStepper(lastPollData);
-    renderJobsTable(lastPollData);
+    updateProgressTimer(active);
+    const jobsCard = document.getElementById('jobs_card');
+    if(jobsCard.open){
+      const nowServer = (Date.now() / 1000) - serverOffsetSec;
+      jobsCard.querySelectorAll('[data-dur-start]').forEach(td => {
+        td.textContent = fmtDuration(nowServer - Number(td.dataset.durStart));
+      });
+    }
   }
 }, 1000);
 
@@ -641,8 +701,7 @@ function rtReset(){
 
 async function pollRuntime(){
   if(rt.timer){ clearTimeout(rt.timer); rt.timer = null; }
-  if(activeTab !== 'logs' || rt.paused) return;
-  if(document.hidden){ rt.timer = setTimeout(pollRuntime, 2000); return; }
+  if(activeTab !== 'logs' || rt.paused || document.hidden) return;
   let delay = 2000;
   try{
     const params = new URLSearchParams({ tail: document.getElementById('rt_tail').value });
@@ -705,7 +764,7 @@ function setAppRange(r){
 
 async function pollStats(){
   if(statsTimer){ clearTimeout(statsTimer); statsTimer = null; }
-  if(activeTab !== 'monitoring') return;  // charts only poll while visible
+  if(activeTab !== 'monitoring' || document.hidden) return;  // charts only poll while visible
   const body = document.getElementById('stats_body');
   const empty = document.getElementById('stats_empty');
   try {
@@ -763,10 +822,17 @@ async function pollStats(){
       empty.textContent = 'No metrics yet. Samples appear once the container is running (the worker samples every 30s).';
     }
   } catch(e){}
-  if(activeTab === 'monitoring') statsTimer = setTimeout(pollStats, 10000);
+  if(activeTab === 'monitoring' && !document.hidden) statsTimer = setTimeout(pollStats, 10000);
 }
 
-showTab(tabFromHash() || (wasDeploying ? 'deployments' : 'overview'));
+document.addEventListener('visibilitychange', () => {
+  if(document.hidden) return;
+  poll();
+  if(activeTab === 'logs' && !rt.paused) pollRuntime();
+  if(activeTab === 'monitoring') pollStats();
+});
+
+showTab(tabFromHash() || 'deployments');
 poll();
 </script>
 {% endblock %}

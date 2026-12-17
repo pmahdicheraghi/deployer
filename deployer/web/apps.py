@@ -18,6 +18,8 @@ RUNTIME_LOG_MAX = 5000
 # Docker emits RFC3339Nano in UTC; `since` is echoed back from a line we returned.
 _SINCE_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z")
 _LOG_LINE_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})) ?(.*)", re.S)
+_DEPLOY_JOB_RE = re.compile(r"^Job \d+: deploy\b", re.M)
+_ANY_JOB_RE = re.compile(r"^Job \d+: ", re.M)
 
 
 def get_app(name):
@@ -126,38 +128,65 @@ def action(name, operation):
     return redirect(url_for("apps.detail", name=name, _anchor="deployments"))
 
 
-@bp.get("/apps/<name>/log.json")
-@login_required
-def log_json(name):
-    app = presentation(get_app(name))
-    path = services()["settings"].data_dir / "logs" / f"{name}.log"
+def _serialize_job(job, secrets):
+    return {
+        "id": job.id,
+        "kind": job.kind,
+        "state": job.state,
+        "stage": job.stage,
+        "error": redact(job.error, secrets) if job.error else "",
+        "summary": job.summary,
+        "created_at": job.created_at,
+        "started_at": job.started_at,
+        "finished_at": job.finished_at,
+    }
+
+
+def read_last_deploy_log(path, max_bytes=100_000):
     try:
         with path.open("rb") as stream:
             stream.seek(0, 2)
-            offset = max(0, stream.tell() - 100000)
+            offset = max(0, stream.tell() - 1024 * 1024)
             stream.seek(offset)
             captured = stream.read()
             if offset:
                 captured = captured.partition(b"\n")[2]
-            log = captured.decode(errors="replace")
+            text = captured.decode(errors="replace")
     except FileNotFoundError:
-        log = "(no deploys yet)"
+        return "(no deploys yet)"
+    matches = list(_DEPLOY_JOB_RE.finditer(text))
+    if matches:
+        last = matches[-1]
+        nxt = _ANY_JOB_RE.search(text, last.end())
+        text = text[last.start():nxt.start() if nxt else None].strip("\n")
+    if len(text) > max_bytes:
+        tail = text[-max_bytes:]
+        nl = tail.find("\n")
+        text = tail[nl + 1:] if nl != -1 else tail
+    return text or "(no deploys yet)"
+
+
+@bp.get("/apps/<name>/log.json")
+@login_required
+def log_json(name):
+    app = presentation(get_app(name))
     secrets = app_secrets(app)
-    recent_jobs = services()["jobs"].for_app(name, limit=15)
-    serialized_jobs = [
-        {
-            "id": j.id,
-            "kind": j.kind,
-            "state": j.state,
-            "stage": j.stage,
-            "error": redact(j.error, secrets) if j.error else "",
-            "summary": j.summary,
-            "created_at": j.created_at,
-            "started_at": j.started_at,
-            "finished_at": j.finished_at,
-        }
-        for j in recent_jobs
-    ]
+    if request.args.get("summary") == "1":
+        open_jobs = services()["jobs"].open_for_app(name)
+        active = next((j for j in open_jobs if j.state == "running"), None) or next(
+            (j for j in open_jobs if j.state == "pending"), None
+        )
+        return jsonify(
+            status=app["live"],
+            runtime=app["runtime"],
+            error=app["error"],
+            active_job=_serialize_job(active, secrets) if active else None,
+            now=time.time(),
+        )
+    path = services()["settings"].data_dir / "logs" / f"{name}.log"
+    log = read_last_deploy_log(path)
+    recent_jobs = services()["jobs"].for_app(name, limit=10)
+    serialized_jobs = [_serialize_job(j, secrets) for j in recent_jobs]
     active_job = next((j for j in serialized_jobs if j["state"] == "running"), None) or next(
         (j for j in serialized_jobs if j["state"] == "pending"), None
     )

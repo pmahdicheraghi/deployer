@@ -175,16 +175,36 @@ def test_deploy_records_granular_stages_timestamps_and_log_json_history(tmp_path
 
     page = client.get("/apps/demo", base_url="https://deploy.example.com")
     assert page.status_code == 200
+    assert 'id="overview_card"' in page.text
+    assert page.text.index('id="overview_card"') < page.text.index('id="app_tabs"')
+    assert 'data-tab="overview"' not in page.text
     assert 'id="progress_card"' in page.text
     assert 'id="jobs_card"' in page.text
-    for tab in ("overview", "deployments", "monitoring"):
+    for tab in ("deployments", "logs", "monitoring"):
         assert f'data-tab="{tab}"' in page.text
         assert f'id="tab-{tab}"' in page.text
+
+    summary = client.get("/apps/demo/log.json?summary=1", base_url="https://deploy.example.com").get_json()
+    assert summary["status"] == "running"
+    assert summary["active_job"] is None
+    assert "log" not in summary and "jobs" not in summary
 
     token = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
     redirect = client.post("/apps/demo/restart", data={"csrf_token": token}, base_url="https://deploy.example.com")
     assert redirect.status_code == 302
     assert redirect.headers["Location"].endswith("/apps/demo#deployments")
+
+    # A second deploy followed by a restart must surface only the last deploy in log.json.
+    assert services["worker"].step()
+    services["jobs"].enqueue("demo", "deploy")
+    assert services["worker"].step()
+    services["jobs"].enqueue("demo", "restart")
+    assert services["worker"].step()
+
+    latest = client.get("/apps/demo/log.json", base_url="https://deploy.example.com").get_json()
+    assert "Job 3: deploy" in latest["log"]
+    assert "Job 1: deploy" not in latest["log"]
+    assert "Job 4: restart" not in latest["log"]
 
     node = shutil.which("node")
     if node:
