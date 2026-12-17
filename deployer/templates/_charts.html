@@ -18,9 +18,6 @@ function fmtTime(ts){
   const d = new Date((Number(ts) || 0) * 1000);
   return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
 }
-function escHtml(s){
-  return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-}
 
 function renderTimeChart(containerId, points, series, opts){
   const box = document.getElementById(containerId);

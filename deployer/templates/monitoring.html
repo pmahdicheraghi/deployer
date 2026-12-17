@@ -10,7 +10,7 @@
       <button type="button" data-range="6h" onclick="setRange('6h')">6h</button>
       <button type="button" data-range="24h" class="active" onclick="setRange('24h')">24h</button>
     </div>
-    <button type="button" class="btn ghost sm" onclick="loadMonitoring()">Refresh</button>
+    <button type="button" class="btn ghost sm" onclick="loadMonitoring(true)">Refresh</button>
   </div>
 </div>
 
@@ -91,30 +91,48 @@
 <script>
 let currentRange = '24h';
 let selectedTarget = { app_name: '', container: '' };
-let timerId = null;
+let lastChartFetchAt = 0;
+let chartSampleCount = 0;
+let lastContainersHtml = '';
+let monSeq = 0;
+let monPoller = null;
+
+function fmtTimeSec(ts){
+  const d = new Date((Number(ts) || 0) * 1000);
+  return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+}
 
 function setRange(r){
   currentRange = r;
   document.querySelectorAll('#range_sel button').forEach(b => {
     b.classList.toggle('active', b.dataset.range === r);
   });
-  loadMonitoring();
+  loadMonitoring(true);
 }
 
 function selectContainer(appName, container){
   selectedTarget = { app_name: appName || '', container: container || '' };
-  loadMonitoring();
+  loadMonitoring(true);
 }
 
-async function loadMonitoring(){
-  if(timerId){ clearTimeout(timerId); timerId = null; }
+document.getElementById('containers_body').addEventListener('click', e => {
+  const tr = e.target.closest('tr.clickable');
+  if(tr) selectContainer(tr.dataset.app, tr.dataset.container);
+});
+
+async function fetchMonitoring(forceCharts){
+  const seq = ++monSeq;
+  const needCharts = Boolean(forceCharts) || (Date.now() - lastChartFetchAt >= 30000);
   try{
-    const qs = new URLSearchParams({ range: currentRange });
+    const qs = new URLSearchParams({ range: currentRange, charts: needCharts ? '1' : '0' });
     if(selectedTarget.app_name) qs.set('app', selectedTarget.app_name);
     else if(selectedTarget.container) qs.set('container', selectedTarget.container);
 
     const res = await fetch('/monitoring/data.json?' + qs.toString());
+    if(res.redirected){ location.href = res.url; return false; }
+    if(!res.ok) return;
     const data = await res.json();
+    if(seq !== monSeq) return;
 
     const cur = data.current || {};
     document.getElementById('k_cpu').textContent = fmtPct(cur.cpu_pct);
@@ -126,25 +144,29 @@ async function loadMonitoring(){
     document.getElementById('k_load').textContent = `${fmtNum(cur.load1)} / ${fmtNum(cur.load5)} / ${fmtNum(cur.load15)}`;
     const containers = data.containers || [];
     document.getElementById('k_cnt').textContent = `${containers.length} running container(s)`;
-    document.getElementById('mon_status').textContent = `Window: ${data.range} · ${data.system.length} sample(s) · Updated ${fmtTime(data.now)}`;
 
-    renderTimeChart('sys_cpu_chart', data.system, [
-      { key: 'cpu_pct', label: 'CPU', color: '#2563eb' }
-    ], { title: 'Host CPU (%)', format: fmtPct, minMax: 10 });
+    if(data.system !== undefined){
+      lastChartFetchAt = Date.now();
+      chartSampleCount = data.system.length;
+      renderTimeChart('sys_cpu_chart', data.system, [
+        { key: 'cpu_pct', label: 'CPU', color: '#2563eb' }
+      ], { title: 'Host CPU (%)', format: fmtPct, minMax: 10 });
 
-    renderTimeChart('sys_mem_chart', data.system, [
-      { key: 'mem_pct', label: 'Memory', color: '#16a34a' }
-    ], { title: 'Host Memory (%)', format: fmtPct, fixedMax: 100 });
+      renderTimeChart('sys_mem_chart', data.system, [
+        { key: 'mem_pct', label: 'Memory', color: '#16a34a' }
+      ], { title: 'Host Memory (%)', format: fmtPct, fixedMax: 100 });
 
-    renderTimeChart('sys_load_chart', data.system, [
-      { key: 'load1', label: '1m', color: '#f59e0b' },
-      { key: 'load5', label: '5m', color: '#8b5cf6' },
-      { key: 'load15', label: '15m', color: '#6b7280' }
-    ], { title: 'Load Average', format: fmtNum, minMax: 1 });
+      renderTimeChart('sys_load_chart', data.system, [
+        { key: 'load1', label: '1m', color: '#f59e0b' },
+        { key: 'load5', label: '5m', color: '#8b5cf6' },
+        { key: 'load15', label: '15m', color: '#6b7280' }
+      ], { title: 'Load Average', format: fmtNum, minMax: 1 });
 
-    renderTimeChart('sys_disk_chart', data.system, [
-      { key: 'disk_pct', label: 'Disk', color: '#8b5cf6' }
-    ], { title: 'Host Disk (/data %)', format: fmtPct, fixedMax: 100 });
+      renderTimeChart('sys_disk_chart', data.system, [
+        { key: 'disk_pct', label: 'Disk', color: '#8b5cf6' }
+      ], { title: 'Host Disk (/data %)', format: fmtPct, fixedMax: 100 });
+    }
+    document.getElementById('mon_status').textContent = `Window: ${data.range} · ${chartSampleCount} sample(s) · Updated ${fmtTimeSec(data.now)}`;
 
     const tbody = document.getElementById('containers_body');
     const sel = data.selected || {};
@@ -152,34 +174,33 @@ async function loadMonitoring(){
       selectedTarget = { app_name: sel.app_name || '', container: sel.container || '' };
     }
 
-    if(!containers.length){
-      tbody.innerHTML = '<tr><td colspan="7" class="mut">No running containers reported.</td></tr>';
-    } else {
-      tbody.innerHTML = containers.map(c => {
-        const isSel = (selectedTarget.app_name && c.app_name === selectedTarget.app_name) ||
-                      (!selectedTarget.app_name && selectedTarget.container === c.container);
-        const typeBadge = c.app_name
-          ? `<span class="badge running">app</span>`
-          : `<span class="badge">system</span>`;
-        const label = c.app_name
-          ? `<b>${escHtml(c.app_name)}</b><br><small class="mut">${escHtml(c.container)}</small>`
-          : `<b>${escHtml(c.container)}</b>`;
-        const memText = c.mem_limit_bytes
-          ? `${fmtBytes(c.mem_used_bytes)} / ${fmtBytes(c.mem_limit_bytes)} (${fmtPct(c.mem_pct)})`
-          : `${fmtBytes(c.mem_used_bytes)}`;
-        return `<tr class="clickable ${isSel ? 'selected-row' : ''}" data-app="${escHtml(c.app_name)}" data-container="${escHtml(c.container)}">` +
-          `<td>${label}</td>` +
-          `<td>${typeBadge}</td>` +
-          `<td><b>${fmtPct(c.cpu_pct)}</b></td>` +
-          `<td>${escHtml(memText)}</td>` +
-          `<td>${fmtBytes(c.net_rx_bytes)} / ${fmtBytes(c.net_tx_bytes)}</td>` +
-          `<td>${fmtBytes(c.block_read_bytes)} / ${fmtBytes(c.block_write_bytes)}</td>` +
-          `<td>${c.pids || 0}</td>` +
-          `</tr>`;
-      }).join('');
-      tbody.querySelectorAll('tr.clickable').forEach(tr => {
-        tr.addEventListener('click', () => selectContainer(tr.dataset.app, tr.dataset.container));
-      });
+    const html = !containers.length
+      ? '<tr><td colspan="7" class="mut">No running containers reported.</td></tr>'
+      : containers.map(c => {
+          const isSel = (selectedTarget.app_name && c.app_name === selectedTarget.app_name) ||
+                        (!selectedTarget.app_name && selectedTarget.container === c.container);
+          const typeBadge = c.app_name
+            ? `<span class="badge running">app</span>`
+            : `<span class="badge">system</span>`;
+          const label = c.app_name
+            ? `<b>${escHtml(c.app_name)}</b><br><small class="mut">${escHtml(c.container)}</small>`
+            : `<b>${escHtml(c.container)}</b>`;
+          const memText = c.mem_limit_bytes
+            ? `${fmtBytes(c.mem_used_bytes)} / ${fmtBytes(c.mem_limit_bytes)} (${fmtPct(c.mem_pct)})`
+            : `${fmtBytes(c.mem_used_bytes)}`;
+          return `<tr class="clickable ${isSel ? 'selected-row' : ''}" data-app="${escHtml(c.app_name)}" data-container="${escHtml(c.container)}">` +
+            `<td>${label}</td>` +
+            `<td>${typeBadge}</td>` +
+            `<td><b>${fmtPct(c.cpu_pct)}</b></td>` +
+            `<td>${escHtml(memText)}</td>` +
+            `<td>${fmtBytes(c.net_rx_bytes)} / ${fmtBytes(c.net_tx_bytes)}</td>` +
+            `<td>${fmtBytes(c.block_read_bytes)} / ${fmtBytes(c.block_write_bytes)}</td>` +
+            `<td>${c.pids || 0}</td>` +
+            `</tr>`;
+        }).join('');
+    if(html !== lastContainersHtml){
+      lastContainersHtml = html;
+      tbody.innerHTML = html;
     }
 
     const selCard = document.getElementById('selected_card');
@@ -194,32 +215,39 @@ async function loadMonitoring(){
       } else {
         link.style.display = 'none';
       }
-      const hist = sel.history || [];
-      renderTimeChart('cnt_cpu_chart', hist, [
-        { key: 'cpu_pct', label: 'CPU', color: '#2563eb' }
-      ], { title: 'CPU Usage (%)', format: fmtPct, minMax: 5 });
+      if(sel.history !== undefined){
+        const hist = sel.history || [];
+        renderTimeChart('cnt_cpu_chart', hist, [
+          { key: 'cpu_pct', label: 'CPU', color: '#2563eb' }
+        ], { title: 'CPU Usage (%)', format: fmtPct, minMax: 5 });
 
-      renderTimeChart('cnt_mem_chart', hist, [
-        { key: 'mem_used_bytes', label: 'Memory', color: '#16a34a' }
-      ], { title: 'Memory Usage', format: fmtBytes });
+        renderTimeChart('cnt_mem_chart', hist, [
+          { key: 'mem_used_bytes', label: 'Memory', color: '#16a34a' }
+        ], { title: 'Memory Usage', format: fmtBytes });
 
-      renderTimeChart('cnt_net_chart', hist, [
-        { key: 'net_rx_rate', label: 'RX', color: '#0ea5e9' },
-        { key: 'net_tx_rate', label: 'TX', color: '#f59e0b' }
-      ], { title: 'Network I/O Rate', format: fmtRate });
+        renderTimeChart('cnt_net_chart', hist, [
+          { key: 'net_rx_rate', label: 'RX', color: '#0ea5e9' },
+          { key: 'net_tx_rate', label: 'TX', color: '#f59e0b' }
+        ], { title: 'Network I/O Rate', format: fmtRate });
 
-      renderTimeChart('cnt_blk_chart', hist, [
-        { key: 'block_read_rate', label: 'Read', color: '#8b5cf6' },
-        { key: 'block_write_rate', label: 'Write', color: '#ec4899' }
-      ], { title: 'Block I/O Rate', format: fmtRate });
+        renderTimeChart('cnt_blk_chart', hist, [
+          { key: 'block_read_rate', label: 'Read', color: '#8b5cf6' },
+          { key: 'block_write_rate', label: 'Write', color: '#ec4899' }
+        ], { title: 'Block I/O Rate', format: fmtRate });
+      }
     } else {
       selCard.style.display = 'none';
     }
   } catch(e){
     document.getElementById('mon_status').textContent = 'Failed to load metrics.';
   }
-  timerId = setTimeout(loadMonitoring, 15000);
 }
-loadMonitoring();
+
+function loadMonitoring(forceCharts){
+  if(forceCharts) lastChartFetchAt = 0;
+  if(monPoller) monPoller.trigger();
+}
+
+monPoller = livePoll(() => fetchMonitoring(false), 1000);
 </script>
 {% endblock %}

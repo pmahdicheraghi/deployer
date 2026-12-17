@@ -56,6 +56,31 @@ def index():
                            base_domain=services()["settings"].base_domain)
 
 
+@bp.get("/apps.json")
+@login_required
+def list_json():
+    items = []
+    for app in services()["apps"].list():
+        item = presentation(app)
+        deployed_at = int(item["deployed_at"] or 0)
+        items.append({
+            "name": item["name"],
+            "active_domain": item["active_domain"],
+            "domain": item["domain"],
+            "has_active": bool(item["active"]),
+            "is_public": item.get("is_public", True),
+            "method": item["method"],
+            "repo_full_name": item.get("repo_full_name", ""),
+            "provider": item.get("provider", ""),
+            "branch": item.get("branch", ""),
+            "live": item["live"],
+            "sha": item["sha"],
+            "deployed_at": deployed_at,
+            "deployed_text": timestamp(deployed_at) if deployed_at else "-",
+        })
+    return jsonify(apps=items, now=time.time())
+
+
 def form_context(app, editing):
     settings = services()["settings"]
     networks = services()["networks"].list()
@@ -274,6 +299,8 @@ def stats_json(name):
         disk_total_bytes=total,
     )
     range_key, window = parse_range(request.args.get("range"), default="1h")
+    if request.args.get("charts") == "0":
+        return jsonify(stats=stats, range=range_key)
     history = svc["metrics"].container_history(time.time() - window, app_name=name)
     return jsonify(stats=stats, history=downsample(history), range=range_key)
 

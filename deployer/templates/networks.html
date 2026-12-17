@@ -19,7 +19,7 @@
 <div class="card">
 <table>
 <thead><tr><th>Network Name</th><th>Connected Apps</th><th style="text-align:right">Action</th></tr></thead>
-<tbody>
+<tbody id="networks_body">
 {% for net in networks %}
 <tr>
 <td><b>{{ net.name }}</b> {% if net.is_default %}<span class="badge">default</span>{% endif %}</td>
@@ -49,4 +49,40 @@
 </tbody>
 </table>
 </div>
+<script>
+const CSRF = {{ csrf_token()|tojson }};
+let lastNetsSig = null;
+
+function renderNetworks(networks){
+  const sig = JSON.stringify(networks);
+  if(sig === lastNetsSig) return;
+  lastNetsSig = sig;
+  const tbody = document.getElementById('networks_body');
+  tbody.innerHTML = networks.map(net => {
+    const badge = net.is_default ? ' <span class="badge">default</span>' : '';
+    const apps = (net.apps && net.apps.length)
+      ? net.apps.map(app => `<a href="/apps/${encodeURIComponent(app)}"><code>${escHtml(app)}</code></a>`).join(', ')
+      : '<span class="mut">None</span>';
+    let act;
+    if(!net.is_default && !(net.apps && net.apps.length)){
+      act = `<form method="post" action="/networks/${encodeURIComponent(net.name)}/delete" class="inline" onsubmit="return confirm('Delete network ' + ${JSON.stringify(net.name)} + '?')">` +
+        `<input type="hidden" name="csrf_token" value="${escHtml(CSRF)}">` +
+        `<button class="btn danger" style="padding:4px 8px;font-size:12px">Delete</button></form>`;
+    } else if(net.is_default){
+      act = '<small class="mut">system default</small>';
+    } else {
+      act = '<small class="mut">in use</small>';
+    }
+    return `<tr><td><b>${escHtml(net.name)}</b>${badge}</td><td>${apps}</td><td style="text-align:right">${act}</td></tr>`;
+  }).join('');
+}
+
+livePoll(async () => {
+  const res = await fetch('/networks.json');
+  if(res.redirected){ location.href = res.url; return false; }
+  if(!res.ok) return;
+  const data = await res.json();
+  renderNetworks(data.networks || []);
+}, 1000);
+</script>
 {% endblock %}

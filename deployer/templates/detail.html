@@ -28,8 +28,8 @@
 <p><b>Network:</b> <a href="/networks"><code>{{ app.network or 'web' }}</code></a></p>
 {% endif %}
 
-{% if app.active %}<p><b>Active container:</b> {{ app.runtime }}</p>{% endif %}
-{% if app.error %}<p class="flash">{{ app.error }}</p>{% endif %}
+{% if app.active %}<p><b>Active container:</b> <span id="ov_runtime">{{ app.runtime }}</span></p>{% endif %}
+<p class="flash" id="ov_error" {% if not app.error %}hidden{% endif %}>{{ app.error }}</p>
 {% if app.custom_domain and (app.is_public is not defined or app.is_public) %}
 <p><small class="mut">DNS setup: Point an <b>A</b> record to this server's IP, or a <b>CNAME</b> record to <code>{{ app.subdomain or app.name }}.{{ base_domain }}</code>.</small></p>
 {% endif %}
@@ -209,9 +209,9 @@ function showTab(tab){
   if(!changed) return;
   if(tab === 'deployments'){
     if(lastPollData && lastPollData.log !== undefined) renderDeployments(lastPollData, true);
-    else poll();
+    else if(appPoller) appPoller.trigger();
   }
-  if(tab === 'monitoring') pollStats();
+  if(tab === 'monitoring'){ statsChartAt = 0; pollStats(); }
   if(tab === 'logs') pollRuntime();
 }
 
@@ -566,42 +566,42 @@ function renderDeployments(data, force){
 }
 
 /* ---------- Polling ---------- */
-let logTimer = null;
 let pollSeq = 0;
 let sawActive = wasDeploying;
+let appPoller = null;
 async function poll(){
-  if(logTimer){ clearTimeout(logTimer); logTimer = null; }
   if(document.hidden) return;
   const seq = ++pollSeq;
   const wantSummary = activeTab !== 'deployments';
-  try{
-    const res = await fetch(`/apps/${name}/log.json${wantSummary ? '?summary=1' : ''}`);
-    if(res.status === 404){ location.href = '/'; return; }  // app was deleted
-    const d = await res.json();
-    if(seq !== pollSeq) return;
-    lastPollData = d;
-    if(d.now) serverOffsetSec = (Date.now() / 1000) - d.now;
+  const res = await fetch(`/apps/${name}/log.json${wantSummary ? '?summary=1' : ''}`);
+  if(res.redirected){ location.href = res.url; return false; }
+  if(res.status === 404){ location.href = '/'; return false; }  // app was deleted
+  const d = await res.json();
+  if(seq !== pollSeq) return;
+  lastPollData = d;
+  if(d.now) serverOffsetSec = (Date.now() / 1000) - d.now;
 
-    const badge = document.getElementById('st');
-    if(badge && d.status && badge.textContent !== d.status){
-      badge.textContent = d.status;
-      badge.className = 'badge ' + d.status;
-    }
+  const badge = document.getElementById('st');
+  if(badge && d.status && badge.textContent !== d.status){
+    badge.textContent = d.status;
+    badge.className = 'badge ' + d.status;
+  }
+  const rtSpan = document.getElementById('ov_runtime');
+  if(rtSpan && d.runtime && rtSpan.textContent !== d.runtime) rtSpan.textContent = d.runtime;
+  const errEl = document.getElementById('ov_error');
+  if(errEl){
+    errEl.textContent = d.error || '';
+    errEl.hidden = !d.error;
+  }
 
-    const active = ACTIVE_STATUSES.includes(d.status);
-    document.getElementById('tab_live').hidden = !active;
-    if(activeTab === 'deployments' && d.log !== undefined) renderDeployments(d);
-    if(active) sawActive = true;
-    document.getElementById('log_status').textContent = active ? 'Streaming live…' : 'Idle';
-    if(active){
-      logTimer = setTimeout(poll, 1500);
-    } else if(sawActive){
-      location.reload();  // refresh action buttons/overview; the #tab hash survives
-    } else {
-      logTimer = setTimeout(poll, activeTab === 'deployments' ? 10000 : 15000);
-    }
-  } catch(e){
-    if(seq === pollSeq) logTimer = setTimeout(poll, 3000);
+  const active = ACTIVE_STATUSES.includes(d.status);
+  document.getElementById('tab_live').hidden = !active;
+  if(activeTab === 'deployments' && d.log !== undefined) renderDeployments(d);
+  if(active) sawActive = true;
+  document.getElementById('log_status').textContent = active ? 'Streaming live…' : 'Live · 1s';
+  if(!active && sawActive){
+    location.reload();  // refresh action buttons/overview; the #tab hash survives
+    return false;
   }
 }
 
@@ -688,7 +688,7 @@ function rtShowState(d){
   badge.className = 'badge ' + d.state;
   if(rt.paused) status.textContent = 'Paused';
   else if(!d.container || d.state === 'missing') status.textContent = 'No container yet. Deploy the app to see its output.';
-  else if(d.state === 'running') status.textContent = 'Live · updates every 2s';
+  else if(d.state === 'running') status.textContent = 'Live · updates every 1s';
   else status.textContent = 'Container is not running; showing its last output.';
   if(d.error) status.textContent += ' · ' + d.error;
 }
@@ -702,11 +702,12 @@ function rtReset(){
 async function pollRuntime(){
   if(rt.timer){ clearTimeout(rt.timer); rt.timer = null; }
   if(activeTab !== 'logs' || rt.paused || document.hidden) return;
-  let delay = 2000;
+  const t0 = Date.now();
   try{
     const params = new URLSearchParams({ tail: document.getElementById('rt_tail').value });
     if(rt.since){ params.set('since', rt.since); params.set('skip', rt.skip); }
     const res = await fetch(`/apps/${name}/runtime-log.json?${params}`);
+    if(res.redirected){ location.href = res.url; return; }
     if(res.status === 404){ location.href = '/'; return; }
     const d = await res.json();
     if(activeTab !== 'logs' || rt.paused) return;  // tab changed while the request was in flight
@@ -728,11 +729,10 @@ async function pollRuntime(){
     }
     rtAppend(incoming);
     rtShowState(d);
-    if(d.state !== 'running') delay = 5000;
-  } catch(e){
-    delay = 4000;
+  } catch(e){}
+  if(activeTab === 'logs' && !rt.paused && !document.hidden){
+    rt.timer = setTimeout(pollRuntime, Math.max(50, 1000 - (Date.now() - t0)));
   }
-  if(activeTab === 'logs' && !rt.paused) rt.timer = setTimeout(pollRuntime, delay);
 }
 
 let rtFilterTimer = null;
@@ -753,9 +753,12 @@ document.getElementById('rt_pause').addEventListener('click', e => {
 /* ---------- Monitoring ---------- */
 let appRange = '1h';
 let statsTimer = null;
+let statsChartAt = 0;
+let lastAppHist = [];
 
 function setAppRange(r){
   appRange = r;
+  statsChartAt = 0;
   document.querySelectorAll('#app_range_sel button').forEach(b => {
     b.classList.toggle('active', b.dataset.range === r);
   });
@@ -764,14 +767,21 @@ function setAppRange(r){
 
 async function pollStats(){
   if(statsTimer){ clearTimeout(statsTimer); statsTimer = null; }
-  if(activeTab !== 'monitoring' || document.hidden) return;  // charts only poll while visible
+  if(activeTab !== 'monitoring' || document.hidden) return;
+  const t0 = Date.now();
   const body = document.getElementById('stats_body');
   const empty = document.getElementById('stats_empty');
+  const needCharts = (Date.now() - statsChartAt) >= 30000;
   try {
-    const res = await fetch(`/apps/${name}/stats.json?range=${encodeURIComponent(appRange)}`);
+    const res = await fetch(`/apps/${name}/stats.json?range=${encodeURIComponent(appRange)}&charts=${needCharts ? '1' : '0'}`);
+    if(res.redirected){ location.href = res.url; return; }
     const data = await res.json();
     const st = data.stats || {};
-    const hist = data.history || [];
+    if(data.history !== undefined){
+      statsChartAt = Date.now();
+      lastAppHist = data.history || [];
+    }
+    const hist = lastAppHist;
     const hasLive = Boolean(st.cpu);
 
     if(hasLive || hist.length){
@@ -796,23 +806,25 @@ async function pollStats(){
       }
       document.getElementById('stats_meta').textContent = `${hist.length} sample(s) in ${data.range || appRange}`;
 
-      renderTimeChart('app_cpu_chart', hist, [
-        { key: 'cpu_pct', label: 'CPU', color: '#2563eb' }
-      ], { title: 'CPU Usage (%)', format: fmtPct, minMax: 5 });
+      if(data.history !== undefined){
+        renderTimeChart('app_cpu_chart', hist, [
+          { key: 'cpu_pct', label: 'CPU', color: '#2563eb' }
+        ], { title: 'CPU Usage (%)', format: fmtPct, minMax: 5 });
 
-      renderTimeChart('app_mem_chart', hist, [
-        { key: 'mem_used_bytes', label: 'Memory', color: '#16a34a' }
-      ], { title: 'Memory Usage', format: fmtBytes });
+        renderTimeChart('app_mem_chart', hist, [
+          { key: 'mem_used_bytes', label: 'Memory', color: '#16a34a' }
+        ], { title: 'Memory Usage', format: fmtBytes });
 
-      renderTimeChart('app_net_chart', hist, [
-        { key: 'net_rx_rate', label: 'RX', color: '#0ea5e9' },
-        { key: 'net_tx_rate', label: 'TX', color: '#f59e0b' }
-      ], { title: 'Network I/O Rate', format: fmtRate });
+        renderTimeChart('app_net_chart', hist, [
+          { key: 'net_rx_rate', label: 'RX', color: '#0ea5e9' },
+          { key: 'net_tx_rate', label: 'TX', color: '#f59e0b' }
+        ], { title: 'Network I/O Rate', format: fmtRate });
 
-      renderTimeChart('app_blk_chart', hist, [
-        { key: 'block_read_rate', label: 'Read', color: '#8b5cf6' },
-        { key: 'block_write_rate', label: 'Write', color: '#ec4899' }
-      ], { title: 'Block I/O Rate', format: fmtRate });
+        renderTimeChart('app_blk_chart', hist, [
+          { key: 'block_read_rate', label: 'Read', color: '#8b5cf6' },
+          { key: 'block_write_rate', label: 'Write', color: '#ec4899' }
+        ], { title: 'Block I/O Rate', format: fmtRate });
+      }
 
       body.hidden = false;
       empty.hidden = true;
@@ -822,17 +834,18 @@ async function pollStats(){
       empty.textContent = 'No metrics yet. Samples appear once the container is running (the worker samples every 30s).';
     }
   } catch(e){}
-  if(activeTab === 'monitoring' && !document.hidden) statsTimer = setTimeout(pollStats, 10000);
+  if(activeTab === 'monitoring' && !document.hidden){
+    statsTimer = setTimeout(pollStats, Math.max(50, 1000 - (Date.now() - t0)));
+  }
 }
 
 document.addEventListener('visibilitychange', () => {
   if(document.hidden) return;
-  poll();
   if(activeTab === 'logs' && !rt.paused) pollRuntime();
   if(activeTab === 'monitoring') pollStats();
 });
 
 showTab(tabFromHash() || 'deployments');
-poll();
+appPoller = livePoll(poll, 1000);
 </script>
 {% endblock %}

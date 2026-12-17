@@ -176,3 +176,26 @@ def test_historical_log_secrets_are_redacted_when_served(web):
     response = client.get("/apps/demo/log.json", base_url="https://deploy.example.com")
     assert "synthetic-secret" not in response.json["log"]
     assert "old-token" not in response.json["log"]
+
+
+def test_live_json_endpoints_and_page_scripts(web):
+    import shutil
+    import subprocess
+    client, services = web
+
+    apps_data = client.get("/apps.json", base_url="https://deploy.example.com").get_json()
+    assert [a["name"] for a in apps_data["apps"]] == ["demo"]
+
+    nets_data = client.get("/networks.json", base_url="https://deploy.example.com").get_json()
+    assert any(n["name"] == "web" and "demo" in n["apps"] for n in nets_data["networks"])
+
+    vols_data = client.get("/volumes.json", base_url="https://deploy.example.com").get_json()
+    assert vols_data == {"volumes": []}
+
+    node = shutil.which("node")
+    if node:
+        for path in ("/", "/apps/demo", "/monitoring", "/networks", "/volumes"):
+            page = client.get(path, base_url="https://deploy.example.com")
+            assert page.status_code == 200
+            for script in re.findall(r"<script>(.*?)</script>", page.text, re.S):
+                subprocess.run([node, "--check"], input=script, text=True, encoding="utf-8", check=True)

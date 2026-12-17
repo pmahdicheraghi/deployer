@@ -6,7 +6,7 @@
 <div class="card" style="margin-top:16px">
 <table>
 <thead><tr><th>Volume Name</th><th>App</th><th>Status</th><th>Mount Path</th><th style="text-align:right">Action</th></tr></thead>
-<tbody>
+<tbody id="volumes_body">
 {% for vol in volumes %}
 <tr>
 <td><code>{{ vol.name }}</code></td>
@@ -42,4 +42,41 @@
 </tbody>
 </table>
 </div>
+<script>
+const CSRF = {{ csrf_token()|tojson }};
+let lastVolsSig = null;
+
+function renderVolumes(volumes){
+  const sig = JSON.stringify(volumes);
+  if(sig === lastVolsSig) return;
+  lastVolsSig = sig;
+  const tbody = document.getElementById('volumes_body');
+  if(!volumes.length){
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px" class="mut">No persistent volumes created yet.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = volumes.map(vol => {
+    const appCell = vol.app_exists
+      ? `<a href="/apps/${encodeURIComponent(vol.app_name)}"><b>${escHtml(vol.app_name)}</b></a>`
+      : `<span class="mut">${escHtml(vol.app_name)} (deleted)</span>`;
+    const badge = vol.is_attached
+      ? '<span class="badge running">Attached</span>'
+      : '<span class="badge failed">Orphaned</span>';
+    const act = !vol.is_attached
+      ? `<form method="post" action="/volumes/${encodeURIComponent(vol.name)}/delete" class="inline" onsubmit="return confirm('Permanently delete volume ' + ${JSON.stringify(vol.name)} + '? Data will be lost!')">` +
+        `<input type="hidden" name="csrf_token" value="${escHtml(CSRF)}">` +
+        `<button class="btn danger" style="padding:4px 8px;font-size:12px">Delete</button></form>`
+      : '<small class="mut">in use</small>';
+    return `<tr><td><code>${escHtml(vol.name)}</code></td><td>${appCell}</td><td>${badge}</td><td><small>${escHtml(vol.mount_path || '-')}</small></td><td style="text-align:right">${act}</td></tr>`;
+  }).join('');
+}
+
+livePoll(async () => {
+  const res = await fetch('/volumes.json');
+  if(res.redirected){ location.href = res.url; return false; }
+  if(!res.ok) return;
+  const data = await res.json();
+  renderVolumes(data.volumes || []);
+}, 1000);
+</script>
 {% endblock %}

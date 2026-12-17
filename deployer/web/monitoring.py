@@ -63,14 +63,12 @@ def data_json():
     svc = services()
     metrics = svc["metrics"]
     range_key, window = parse_range(request.args.get("range"), default="24h")
+    include_charts = request.args.get("charts", "1") != "0"
     now = time.time()
     since = now - window
 
-    system_points = metrics.system_history(since)
-    if system_points and now - system_points[-1]["ts"] <= 45:
-        current_system = system_points[-1]
-    else:
-        current_system = _enrich_system(svc["system"].snapshot())
+    current_system = _enrich_system(svc["system"].snapshot())
+    system_points = metrics.system_history(since) if include_charts else []
 
     by_container, known_names = resolve_app_names(svc["apps"].list())
     docker = svc["docker"]
@@ -93,22 +91,27 @@ def data_json():
         target_app = containers[0]["app_name"]
         target_container = containers[0]["container"]
 
-    if target_app:
-        container_points = metrics.container_history(since, app_name=target_app)
-    elif target_container:
-        container_points = metrics.container_history(since, container=target_container)
+    if include_charts:
+        if target_app:
+            container_points = metrics.container_history(since, app_name=target_app)
+        elif target_container:
+            container_points = metrics.container_history(since, container=target_container)
+        else:
+            container_points = []
     else:
         container_points = []
 
-    return jsonify(
-        range=range_key,
-        now=now,
-        current=current_system,
-        system=downsample(system_points),
-        containers=containers,
-        selected={
+    payload = {
+        "range": range_key,
+        "now": now,
+        "current": current_system,
+        "containers": containers,
+        "selected": {
             "app_name": target_app,
             "container": target_container,
-            "history": downsample(container_points),
         },
-    )
+    }
+    if include_charts:
+        payload["system"] = downsample(system_points)
+        payload["selected"]["history"] = downsample(container_points)
+    return jsonify(payload)

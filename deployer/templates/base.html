@@ -94,5 +94,33 @@ form.inline{display:inline} code{background:var(--card);padding:1px 5px;border-r
 {% if session.get('auth') %}<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn ghost">Log out</button></form>{% endif %}</header>
 <main>
 {% for m in get_flashed_messages() %}<div class="flash">{{ m }}</div>{% endfor %}
+<script>
+function escHtml(s){
+  return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+function livePoll(fn, intervalMs){
+  let timer = null, stopped = false;
+  async function run(){
+    if(stopped || document.hidden) return;
+    if(timer){ clearTimeout(timer); timer = null; }
+    const t0 = Date.now();
+    let res;
+    try { res = await fn(); } catch(e) {}
+    if(res === false){ stopped = true; return; }
+    const ms = typeof res === 'number' ? res : (typeof intervalMs === 'function' ? intervalMs() : (intervalMs || 1000));
+    if(!stopped && !document.hidden && ms !== false){
+      timer = setTimeout(run, Math.max(50, ms - (Date.now() - t0)));
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if(!stopped && !document.hidden) run();
+  });
+  run();
+  return {
+    trigger(){ if(!stopped){ if(timer){ clearTimeout(timer); timer = null; } run(); } },
+    stop(){ stopped = true; if(timer){ clearTimeout(timer); timer = null; } }
+  };
+}
+</script>
 {% block body %}{% endblock %}
 </main></body></html>

@@ -1,5 +1,5 @@
 """Routes for managing user-defined Docker networks."""
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 
 from . import services
 from .auth import login_required
@@ -7,9 +7,7 @@ from .auth import login_required
 bp = Blueprint("networks", __name__)
 
 
-@bp.get("/networks")
-@login_required
-def index():
+def _network_rows():
     network_store = services()["networks"]
     apps_store = services()["apps"]
     networks = network_store.list()
@@ -22,8 +20,21 @@ def index():
     for item in networks:
         item["apps"] = network_usage.get(item["name"], [])
         item["is_default"] = (item["name"] == network_store.default_network)
+    return networks, network_store.default_network
 
-    return render_template("networks.html", networks=networks, default_network=network_store.default_network)
+
+@bp.get("/networks")
+@login_required
+def index():
+    networks, default_network = _network_rows()
+    return render_template("networks.html", networks=networks, default_network=default_network)
+
+
+@bp.get("/networks.json")
+@login_required
+def list_json():
+    networks, _ = _network_rows()
+    return jsonify(networks=networks)
 
 
 @bp.post("/networks/new")

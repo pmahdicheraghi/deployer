@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% block body %}
 <div class="bar"><h2 style="margin:0">Apps</h2><a class="btn" href="/apps/new">+ New app</a></div>
 <p class="mut">Apps deploy as subdomains of <code>{{ base_domain }}</code> or custom domains.</p>
+<div id="apps_list">
 {% if apps %}
 <table style="margin-top:12px"><tr><th>Name</th><th>Domain</th><th>Source</th><th>Status</th><th>Commit</th><th>Deployed</th><th></th></tr>
 {% for a in apps %}<tr>
@@ -13,4 +14,43 @@
 <td><form method="post" action="/apps/{{ a.name }}/deploy" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn ghost">Deploy</button></form></td>
 </tr>{% endfor %}</table>
 {% else %}<div class="card" style="margin-top:12px">No apps yet. Add your first repo to get started.</div>{% endif %}
+</div>
+<script>
+const CSRF = {{ csrf_token()|tojson }};
+let lastAppsSig = null;
+
+function renderAppsList(apps){
+  const root = document.getElementById('apps_list');
+  const sig = JSON.stringify(apps);
+  if(sig === lastAppsSig) return;
+  lastAppsSig = sig;
+  if(!apps.length){
+    root.innerHTML = '<div class="card" style="margin-top:12px">No apps yet. Add your first repo to get started.</div>';
+    return;
+  }
+  const rows = apps.map(a => {
+    const dom = `<a href="https://${escHtml(a.active_domain)}" target="_blank" rel="noopener">${escHtml(a.active_domain)}</a>` +
+      (a.has_active && a.domain !== a.active_domain ? `<br><small>Saved: ${escHtml(a.domain)}</small>` : '');
+    const src = (a.method === 'github_app' ? escHtml(a.repo_full_name) : `${escHtml(a.provider)} · manual`) +
+      ` <span class="mut">(${escHtml(a.branch)})</span>`;
+    return `<tr>` +
+      `<td><a href="/apps/${encodeURIComponent(a.name)}"><b>${escHtml(a.name)}</b></a></td>` +
+      `<td>${dom}</td><td>${src}</td>` +
+      `<td><span class="badge ${escHtml(a.live)}">${escHtml(a.live)}</span></td>` +
+      `<td><code>${escHtml(a.sha || '-')}</code></td>` +
+      `<td class="mut">${escHtml(a.deployed_text || '-')}</td>` +
+      `<td><form method="post" action="/apps/${encodeURIComponent(a.name)}/deploy" class="inline"><input type="hidden" name="csrf_token" value="${escHtml(CSRF)}"><button class="btn ghost">Deploy</button></form></td>` +
+      `</tr>`;
+  }).join('');
+  root.innerHTML = `<table style="margin-top:12px"><tr><th>Name</th><th>Domain</th><th>Source</th><th>Status</th><th>Commit</th><th>Deployed</th><th></th></tr>${rows}</table>`;
+}
+
+livePoll(async () => {
+  const res = await fetch('/apps.json');
+  if(res.redirected){ location.href = res.url; return false; }
+  if(!res.ok) return;
+  const data = await res.json();
+  renderAppsList(data.apps || []);
+}, 1000);
+</script>
 {% endblock %}

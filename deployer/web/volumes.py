@@ -1,5 +1,5 @@
 """Routes for viewing and managing Docker volumes."""
-from flask import Blueprint, flash, redirect, render_template, url_for
+from flask import Blueprint, flash, jsonify, redirect, render_template, url_for
 
 from . import services
 from .auth import login_required
@@ -7,9 +7,7 @@ from .auth import login_required
 bp = Blueprint("volumes", __name__)
 
 
-@bp.get("/volumes")
-@login_required
-def index():
+def _volume_rows():
     docker = services()["docker"]
     app_store = services()["apps"]
     volume_names = docker.list_volumes(prefix="deployer-data-")
@@ -27,8 +25,19 @@ def index():
             "is_attached": is_attached,
             "mount_path": app.get("mount_path", "") if app else ""
         })
+    return volumes
 
-    return render_template("volumes.html", volumes=volumes)
+
+@bp.get("/volumes")
+@login_required
+def index():
+    return render_template("volumes.html", volumes=_volume_rows())
+
+
+@bp.get("/volumes.json")
+@login_required
+def list_json():
+    return jsonify(volumes=_volume_rows())
 
 
 @bp.post("/volumes/<name>/delete")

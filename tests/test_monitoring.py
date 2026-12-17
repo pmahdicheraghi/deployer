@@ -230,3 +230,12 @@ def test_monitoring_collector_and_web_endpoints(tmp_path):
     assert app_stats["stats"]["pids"] == 3
     assert app_stats["range"] == "24h"
     assert len(app_stats["history"]) == 2
+
+    live_mon = client.get("/monitoring/data.json?range=24h&charts=0", base_url="https://deploy.example.com").get_json()
+    assert "system" not in live_mon
+    assert "history" not in live_mon["selected"]
+    assert len(live_mon["containers"]) == 2
+
+    live_app = client.get("/apps/demo/stats.json?range=24h&charts=0", base_url="https://deploy.example.com").get_json()
+    assert live_app["stats"]["cpu"] == "8.00%"
+    assert "history" not in live_app
