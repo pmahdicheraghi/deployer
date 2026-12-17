@@ -1,4 +1,5 @@
 """Dashboard routes only read state or persist jobs and configuration."""
+import re
 import shutil
 import time
 
@@ -13,6 +14,11 @@ from deployer.integrations.git import parse_env
 
 bp = Blueprint("apps", __name__)
 
+RUNTIME_LOG_MAX = 5000
+# Docker emits RFC3339Nano in UTC; `since` is echoed back from a line we returned.
+_SINCE_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z")
+_LOG_LINE_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})) ?(.*)", re.S)
+
 
 def get_app(name):
     app = services()["apps"].get(name)
@@ -21,10 +27,20 @@ def get_app(name):
     return app
 
 
+def app_secrets(app):
+    """Values that must never reach the browser, for both the saved and the running config."""
+    secrets = []
+    for config in (app, app.get("active") or {}):
+        secrets.extend([config.get("token", ""), config.get("registry_password", ""),
+                        *parse_env(config.get("env", "")).values()])
+    return [value for value in secrets if value]
+
+
 def presentation(app):
     active = app["active"]
     runtime = services()["docker"].inspect(active["container"]).get("Status", "missing") if active else "missing"
-    jobs = [job for job in services()["jobs"].list() if job.name == app["name"] and job.state in {"pending", "running"}]
+    # Scoped query: the dashboard polls this per app, and history holds up to 1000 jobs.
+    jobs = services()["jobs"].open_for_app(app["name"])
     status = "deleting" if app["delete_requested"] else ("deploying" if any(j.kind == "deploy" and j.state == "running" for j in jobs)
         else "queued" if jobs else "failed" if app["status"] == "failed" else runtime if active else "new")
     return {**app, "live": status, "runtime": runtime, "active_domain": active.get("domain", "") if active else app.get("domain", ""),
@@ -104,7 +120,10 @@ def action(name, operation):
     except ValueError as error:
         abort(409, str(error))
     flash(f"{operation.capitalize()} queued.")
-    return redirect(url_for("apps.index" if operation == "delete" else "apps.detail", **({} if operation == "delete" else {"name":name})))
+    if operation == "delete":
+        return redirect(url_for("apps.index"))
+    # Land on the Deployments tab so the queued job's progress is visible.
+    return redirect(url_for("apps.detail", name=name, _anchor="deployments"))
 
 
 @bp.get("/apps/<name>/log.json")
@@ -115,7 +134,7 @@ def log_json(name):
     try:
         with path.open("rb") as stream:
             stream.seek(0, 2)
-            offset = max(0, stream.tell() - 30000)
+            offset = max(0, stream.tell() - 100000)
             stream.seek(offset)
             captured = stream.read()
             if offset:
@@ -123,10 +142,93 @@ def log_json(name):
             log = captured.decode(errors="replace")
     except FileNotFoundError:
         log = "(no deploys yet)"
-    secrets = [app.get("token", ""), *parse_env(app.get("env", "")).values()]
-    if app["active"]:
-        secrets.extend([app["active"].get("token", ""), *parse_env(app["active"].get("env", "")).values()])
-    return jsonify(status=app["live"], runtime=app["runtime"], error=app["error"], log=redact(log, secrets))
+    secrets = app_secrets(app)
+    recent_jobs = services()["jobs"].for_app(name, limit=15)
+    serialized_jobs = [
+        {
+            "id": j.id,
+            "kind": j.kind,
+            "state": j.state,
+            "stage": j.stage,
+            "error": redact(j.error, secrets) if j.error else "",
+            "summary": j.summary,
+            "created_at": j.created_at,
+            "started_at": j.started_at,
+            "finished_at": j.finished_at,
+        }
+        for j in recent_jobs
+    ]
+    active_job = next((j for j in serialized_jobs if j["state"] == "running"), None) or next(
+        (j for j in serialized_jobs if j["state"] == "pending"), None
+    )
+    return jsonify(
+        status=app["live"],
+        runtime=app["runtime"],
+        error=app["error"],
+        log=redact(log, secrets),
+        active_job=active_job,
+        jobs=serialized_jobs,
+        now=time.time(),
+    )
+
+
+@bp.get("/apps/<name>/runtime-log.json")
+@login_required
+def runtime_log_json(name):
+    """Incremental container output for the Live logs tab.
+
+    Polled rather than streamed: the panel runs few threads, and a held-open
+    `docker logs -f` per browser tab would starve other requests.
+    Docker's --since is inclusive, so the client passes how many lines it already
+    has at exactly `since` and those are skipped here.
+    """
+    app = get_app(name)
+    active = app["active"]
+    if not active:
+        return jsonify(container=None, state="missing", lines=[], error="", truncated=False)
+    since = request.args.get("since") or None
+    if since and not _SINCE_RE.fullmatch(since):
+        abort(400, "Invalid since timestamp.")
+    try:
+        tail = min(max(int(request.args.get("tail", 200)), 1), RUNTIME_LOG_MAX)
+        skip = max(int(request.args.get("skip", 0)), 0)
+    except ValueError:
+        abort(400, "Invalid tail or skip.")
+    docker = services()["docker"]
+    container = active["container"]
+    state = docker.inspect(container).get("Status", "missing")
+    if state == "missing":
+        return jsonify(container=container, state=state, lines=[], error="", truncated=False)
+    # With `since`, cap a burst between polls instead of returning everything.
+    text = docker.container_logs(container, tail=RUNTIME_LOG_MAX if since else tail, since=since)
+    stamps, messages, errors = [], [], []
+    truncated = False
+    for raw in text.split("\n"):
+        raw = raw.rstrip("\r")
+        if not raw:
+            continue
+        if raw == "[output truncated]":
+            truncated = True
+            continue
+        match = _LOG_LINE_RE.fullmatch(raw)
+        if not match:
+            # Docker prefixes every container line, so anything else is CLI/daemon output.
+            errors.append(raw)
+            continue
+        ts, message = match.groups()
+        if skip and ts == since:
+            skip -= 1
+            continue
+        stamps.append(ts)
+        messages.append(message)
+    # Redact messages only, after parsing: short env values (e.g. DEBUG=1) would otherwise
+    # mangle the timestamps. "[redacted]" never contains a newline, so line count is preserved.
+    secrets = app_secrets(app)
+    messages = redact("\n".join(messages), secrets).split("\n") if messages else []
+    lines = [{"ts": ts, "text": message} for ts, message in zip(stamps, messages)]
+    truncated = truncated or (bool(since) and len(lines) >= RUNTIME_LOG_MAX)
+    return jsonify(container=container, state=state, lines=lines,
+                   error=redact("\n".join(errors), secrets)[:1000], truncated=truncated)
 
 
 @bp.get("/apps/<name>/stats.json")

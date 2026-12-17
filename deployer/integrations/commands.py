@@ -1,4 +1,5 @@
 """Bounded subprocess execution with sanitized output and no argument logging."""
+import codecs
 import os
 import re
 import signal
@@ -11,9 +12,28 @@ class CommandError(RuntimeError):
     pass
 
 
+def _expand_secrets(secrets):
+    return sorted(
+        {v for value in secrets if value for v in (value, quote(value, safe=""), quote_plus(value))},
+        key=len,
+        reverse=True,
+    )
+
+
+def _safe_cut(text, variants, cut):
+    """Move ``cut`` left until no secret occurrence straddles it."""
+    moved = True
+    while moved and cut > 0:
+        moved = False
+        for value in variants:
+            start = text.rfind(value, max(0, cut - len(value) + 1), cut + len(value) - 1)
+            if start != -1 and start < cut:
+                cut, moved = start, True
+    return cut
+
+
 def redact(text, secrets=()):
-    values = {v for value in secrets if value for v in (value, quote(value, safe=""), quote_plus(value))}
-    for value in sorted(values, key=len, reverse=True):
+    for value in _expand_secrets(secrets):
         text = text.replace(value, "[redacted]")
     return re.sub(r"(https?://)[^\s/@]+:[^\s/@]+@", r"\1[redacted]@", text)
 
@@ -32,16 +52,44 @@ class CommandRunner:
         limit = 2 * 1024 * 1024
         truncated = False
         read_errors = []
+        variants = _expand_secrets(secrets)
+        # Hold back enough of an unterminated line to complete a secret split across reads.
+        keep = max([256, *(len(v) for v in variants)])
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        pending = ""
+
+        def stream(chunk, final=False):
+            nonlocal pending
+            pending += decoder.decode(chunk, final)
+            if final:
+                cut = len(pending)
+            elif (newline := pending.rfind("\n")) != -1:
+                cut = newline + 1
+            elif len(pending) > 65536 + keep:
+                cut = len(pending) - keep
+            else:
+                return
+            cut = _safe_cut(pending, variants, cut)
+            if cut:
+                log.write(redact(pending[:cut], variants))
+                pending = pending[cut:]
+
         def drain():
             nonlocal truncated
             try:
                 with process.stdout as output:
-                    while chunk := output.read(65536):
+                    read_chunk = getattr(output, "read1", output.read)
+                    while chunk := read_chunk(65536):
                         captured.extend(chunk)
                         if len(captured) > limit:
                             del captured[:len(captured) - limit]
                             truncated = True
-            except OSError as error:
+                        if log is not None:
+                            stream(chunk)
+                    if log is not None:
+                        stream(b"", final=True)
+                        log.flush()
+            except Exception as error:  # surfaced below; a dead reader must not look like success
                 read_errors.append(error)
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
@@ -71,9 +119,7 @@ class CommandRunner:
         if truncated:
             # Drop a partial first line so a token suffix cannot escape redaction.
             captured = b"[output truncated]\n" + captured.partition(b"\n")[2]
-        text = redact(captured.decode(errors="replace"), secrets)
-        if log:
-            log.write(text); log.flush()
+        text = redact(captured.decode(errors="replace"), variants)
         if expired:
             raise CommandError(f"{description} timed out.")
         if check and process.returncode:

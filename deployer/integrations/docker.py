@@ -90,7 +90,7 @@ class Docker:
 
     def build(self, image, context, log, secrets=()):
         self.ensure_builder(log)
-        self.runner.run(["docker", "buildx", "build", "--builder", self.builder, "--load",
+        self.runner.run(["docker", "buildx", "build", "--builder", self.builder, "--progress", "plain", "--load",
                         "--label", "deployer.managed=1", "-t", image, str(context)], log,
             timeout=self.settings.build_timeout, secrets=secrets, description="build image")
 
@@ -264,6 +264,13 @@ class Docker:
     def logs(self, container, log, secrets=()):
         self.runner.run(["docker", "logs", "--tail", "100", container], log,
                         timeout=5, secrets=secrets, check=False, description="candidate startup logs")
+
+    def container_logs(self, container, tail=200, since=None):
+        """Raw, timestamped runtime output; callers redact before display."""
+        command = ["docker", "logs", "--timestamps", f"--tail={int(tail)}"]
+        if since:
+            command.append(f"--since={since}")
+        return self.runner.run(command + [container], timeout=10, check=False, description="container logs")
 
     def restart_policy(self, container, log):
         self.runner.run(["docker", "update", "--restart", "unless-stopped", container], log,

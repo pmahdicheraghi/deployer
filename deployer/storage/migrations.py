@@ -13,7 +13,8 @@ def migrate(conn, directory, base_domain=""):
         "CREATE TABLE IF NOT EXISTS installations (id TEXT PRIMARY KEY, info TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
         "kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', stage TEXT NOT NULL DEFAULT 'queued', "
-        "payload TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL)",
+        "payload TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, "
+        "started_at REAL NOT NULL DEFAULT 0, finished_at REAL NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '')",
         "CREATE TABLE IF NOT EXISTS networks (name TEXT PRIMARY KEY, created_at REAL NOT NULL)",
         "CREATE TABLE IF NOT EXISTS image_resources (image_id TEXT NOT NULL, reference TEXT NOT NULL, PRIMARY KEY(image_id,reference))",
         "CREATE TABLE IF NOT EXISTS system_metrics (ts REAL PRIMARY KEY, cpu_pct REAL NOT NULL, "
@@ -36,6 +37,14 @@ def migrate(conn, directory, base_domain=""):
         conn.execute("CREATE TABLE image_resources (image_id TEXT NOT NULL, reference TEXT NOT NULL, PRIMARY KEY(image_id,reference))")
         conn.execute("INSERT INTO image_resources SELECT image_id,reference FROM old_image_resources")
         conn.execute("DROP TABLE old_image_resources")
+    job_cols = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+    for col, ddl in (
+        ("started_at", "REAL NOT NULL DEFAULT 0"),
+        ("finished_at", "REAL NOT NULL DEFAULT 0"),
+        ("summary", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if col not in job_cols:
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
     conn.execute("INSERT OR IGNORE INTO networks(name, created_at) VALUES ('web', ?)", (time.time(),))
     if conn.execute("SELECT value FROM metadata WHERE key='legacy_import'").fetchone():
         return

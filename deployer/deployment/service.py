@@ -88,13 +88,14 @@ class DeploymentService:
                 auth = {"user": config.get("registry_user", ""), "password": config.get("registry_password", "")} if config.get("registry_password") else None
                 image = config["image"]
                 payload.update(pulling_image=image, prior_image_id=self.docker.image_id(image))
-                self.jobs.progress(job.id, "preparing", payload)
+                self.jobs.progress(job.id, "preparing", payload, summary=image)
                 self.docker.pull(image, log, auth=auth)
                 self.track_pulled_image(payload)
                 sha = image.split(":")[-1] if ":" in image else "latest"
             else:
                 sha, context = self.repository.prepare(config, job.id, log)
                 image = f"deployer-{job.name}:{sha}"
+                self.jobs.progress(job.id, "building", payload, summary=sha)
                 self.docker.build(image, context, log, secrets=values)
             self._check_not_deleted(job.name)
             self.jobs.progress(job.id, "starting", payload)
@@ -102,6 +103,7 @@ class DeploymentService:
                 self.docker.action("stop", previous["container"], log)
             self.docker.remove(candidate, log)
             self.docker.start_candidate(candidate, image, config, log)
+            self.jobs.progress(job.id, "readiness", payload)
             if not self.ready(candidate, config, log):
                 message = "Deployment failed readiness; see candidate startup logs."
                 if previous:
@@ -128,15 +130,16 @@ class DeploymentService:
             self.cleanup_committed(payload, log)
             self.repository.cleanup(job.id)
             self.docker.cleanup_images(job.name, log)
-            self.jobs.finish(job.id)
+            # Log first so a poll that sees the job "done" also sees the success line.
             log.write(f"Deployment succeeded: {sha}\n"); log.flush()
+            self.jobs.finish(job.id, summary=sha)
         except Exception as error:
             current = self.jobs.get(job.id)
             if current.stage == "committed":
                 # The new deployment is authoritative. Recovery retries cleanup only.
                 log.write("New deployment active; cleanup will resume on worker restart.\n")
                 raise
-            if current.stage in {"starting", "switching"}:
+            if current.stage in {"starting", "readiness", "switching"}:
                 try:
                     self.docker.logs(candidate, log, secrets=values)
                 except Exception as diagnostic_error:

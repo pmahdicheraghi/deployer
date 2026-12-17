@@ -15,7 +15,17 @@
 <button class="btn danger" type="button" onclick="confirmDelete()">Delete</button>
 </form>
 </div></div>
-<div class="card" style="margin-top:16px">
+
+{# Panels use "tab-" ids so the URL hash (#deployments) selects a tab without scrolling. #}
+<nav class="tabs" role="tablist" id="app_tabs">
+  <a href="#overview" role="tab" data-tab="overview">Overview</a>
+  <a href="#deployments" role="tab" data-tab="deployments">Deployments <span class="tab-live" id="tab_live" hidden title="Job in progress"></span></a>
+  <a href="#logs" role="tab" data-tab="logs">Live logs</a>
+  <a href="#monitoring" role="tab" data-tab="monitoring">Monitoring</a>
+</nav>
+
+<section class="tab-panel" id="tab-overview" role="tabpanel">
+<div class="card">
 {% if app.is_public is defined and not app.is_public %}
 <p><b>Access:</b> <span class="badge">Internal Service</span> <span class="mut">(No public URL)</span></p>
 <p><b>Internal Hostname:</b> <code>{{ app.name }}</code> &nbsp;|&nbsp; <b>Port:</b> <code>{{ app.port }}</code> &nbsp;|&nbsp; <b>Network:</b> <a href="/networks"><code>{{ app.network or 'web' }}</code></a></p>
@@ -49,20 +59,70 @@
 {% else %}GitLab → Settings → Webhooks: paste the secret as "Secret token", enable "Push events".{% endif %}</small>
 {% endif %}
 </div>
+</section>
 
-<script>
-function confirmDelete(){
-  const hasVolume = {{ 'true' if app.stateful else 'false' }};
-  if(!confirm('Delete {{ app.name }}?')) return;
-  if(hasVolume){
-    const alsoVol = confirm('Also permanently delete persistent volume deployer-data-{{ app.name }}?\n\nOK = Delete volume (Data destroyed)\nCancel = Keep volume (Preserve data)');
-    document.getElementById('del_vol_input').value = alsoVol ? '1' : '0';
-  }
-  document.getElementById('del_form').submit();
-}
-</script>
+<section class="tab-panel" id="tab-deployments" role="tabpanel" hidden>
+<div class="card" id="progress_card" style="display:none">
+  <div class="bar">
+    <div>
+      <span style="font-weight:600" id="prog_title">Deployment</span>
+      <small class="mut" id="prog_sub" style="margin-left:8px"></small>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span class="badge" id="prog_badge"></span>
+      <b id="prog_timer" style="font-variant-numeric:tabular-nums">00:00</b>
+    </div>
+  </div>
+  <div class="stepper" id="prog_stepper"></div>
+</div>
 
-<div class="card" id="stats_card" style="display:none;margin-top:16px">
+<div class="bar" style="margin-bottom:8px">
+  <h3 style="margin:0">Deploy log</h3>
+  <small class="mut" id="log_status"></small>
+</div>
+<div id="log" class="log-wrap">loading…</div>
+
+<div class="card" id="jobs_card" style="display:none;margin-top:16px">
+  <div class="bar" style="margin-bottom:10px">
+    <h3 style="margin:0">Job history</h3>
+    <small class="mut">Latest operations for {{ app.name }} · click a row to open its log</small>
+  </div>
+  <div style="overflow-x:auto">
+    <table>
+      <thead>
+        <tr><th>Job</th><th>Operation</th><th>Status</th><th>Stage</th><th>Ref</th><th>Duration</th><th>Started</th><th>Error</th></tr>
+      </thead>
+      <tbody id="jobs_body"></tbody>
+    </table>
+  </div>
+</div>
+</section>
+
+<section class="tab-panel" id="tab-logs" role="tabpanel" hidden>
+<div class="bar" style="margin-bottom:8px">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <h3 style="margin:0">Container logs</h3>
+    <span class="badge" id="rt_state" hidden></span>
+    <small class="mut" id="rt_status"></small>
+  </div>
+  <div class="log-tools">
+    <input type="search" id="rt_filter" placeholder="Filter…" aria-label="Filter log lines">
+    <select id="rt_tail" aria-label="Initial lines">
+      <option value="200">Last 200</option>
+      <option value="1000">Last 1000</option>
+      <option value="5000">Last 5000</option>
+    </select>
+    <label><input type="checkbox" id="rt_ts"> Timestamps</label>
+    <button type="button" class="btn ghost sm" id="rt_pause">Pause</button>
+    <button type="button" class="btn ghost sm" id="rt_clear">Clear</button>
+  </div>
+</div>
+<div id="rt_log" class="log-wrap rt-log">loading…</div>
+<small class="mut" id="rt_foot"></small>
+</section>
+
+<section class="tab-panel" id="tab-monitoring" role="tabpanel" hidden>
+<div class="card" id="stats_card">
   <div class="bar" style="margin-bottom:12px">
     <div>
       <span style="font-weight:600">Container Monitoring</span>
@@ -74,6 +134,8 @@ function confirmDelete(){
       <button type="button" data-range="24h" onclick="setAppRange('24h')">24h</button>
     </div>
   </div>
+  <p class="mut" id="stats_empty">Loading metrics…</p>
+  <div id="stats_body" hidden>
   <div class="kpi-grid">
     <div class="kpi">
       <div class="lbl">CPU Usage</div>
@@ -102,16 +164,68 @@ function confirmDelete(){
     <div class="chart-box" id="app_net_chart"></div>
     <div class="chart-box" id="app_blk_chart"></div>
   </div>
+  </div>
 </div>
+</section>
 
-<h3>Deploy log</h3><pre id="log">loading…</pre>
+<script>
+function confirmDelete(){
+  const hasVolume = {{ 'true' if app.stateful else 'false' }};
+  if(!confirm('Delete {{ app.name }}?')) return;
+  if(hasVolume){
+    const alsoVol = confirm('Also permanently delete persistent volume deployer-data-{{ app.name }}?\n\nOK = Delete volume (Data destroyed)\nCancel = Keep volume (Preserve data)');
+    document.getElementById('del_vol_input').value = alsoVol ? '1' : '0';
+  }
+  document.getElementById('del_form').submit();
+}
+</script>
+
 {% include "_charts.html" %}
 <script>
 const name={{ app.name|tojson }}, wasDeploying={{ 'true' if status in ('deploying', 'queued', 'recovering', 'deleting') else 'false' }};
+const appMethod={{ app.method|tojson }}, appIsPublic={{ 'true' if (app.is_public is not defined or app.is_public) else 'false' }};
+const ACTIVE_STATUSES = ['deploying','queued','recovering','deleting'];
 const ANSI = {
   30:'#4b5563',31:'#ef4444',32:'#22c55e',33:'#eab308',34:'#3b82f6',35:'#a855f7',36:'#06b6d4',37:'#e5e7eb',
   90:'#6b7280',91:'#f87171',92:'#4ade80',93:'#facc15',94:'#60a5fa',95:'#c084fc',96:'#22d3ee',97:'#ffffff'
 };
+
+/* ---------- Tabs ---------- */
+const TABS = ['overview', 'deployments', 'logs', 'monitoring'];
+let activeTab = null;
+
+function tabFromHash(){
+  const h = location.hash.slice(1);
+  return TABS.includes(h) ? h : null;
+}
+
+function showTab(tab){
+  if(!TABS.includes(tab)) tab = 'overview';
+  const changed = tab !== activeTab;
+  activeTab = tab;
+  document.querySelectorAll('#app_tabs [data-tab]').forEach(a => {
+    const on = a.dataset.tab === tab;
+    a.classList.toggle('active', on);
+    a.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  TABS.forEach(t => { document.getElementById('tab-' + t).hidden = t !== tab; });
+  if(!changed) return;
+  if(tab === 'deployments' && lastPollData) renderDeployments(lastPollData, true);
+  if(tab === 'monitoring') pollStats();
+  if(tab === 'logs') pollRuntime();
+}
+
+document.querySelectorAll('#app_tabs [data-tab]').forEach(a => {
+  a.addEventListener('click', e => {
+    e.preventDefault();
+    // replaceState keeps tab switches out of the back-button history.
+    history.replaceState(null, '', '#' + a.dataset.tab);
+    showTab(a.dataset.tab);
+  });
+});
+window.addEventListener('hashchange', () => showTab(tabFromHash() || 'overview'));
+
+/* ---------- Log rendering ---------- */
 function ansiToHtml(str) {
   const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
   const safe = (str || '').replace(/[&<>"]/g, c => escapes[c]);
@@ -135,21 +249,449 @@ function ansiToHtml(str) {
   if (open) html += '</span>';
   return html.replace(/(?:\x1b|\u001b)\[[0-9;?]*[A-Za-z]/g, '');
 }
-async function poll(){
-  const d=await (await fetch(`/apps/${name}/log.json`)).json();
-  const el=document.getElementById('log');
-  const atBottom = el.scrollHeight - el.scrollTop <= el.clientHeight + 40;
-  el.innerHTML = ansiToHtml(d.log);
-  if(atBottom) el.scrollTop = el.scrollHeight;
-  const badge = document.getElementById('st');
-  if(badge && d.status && badge.textContent !== d.status){
-    badge.textContent = d.status;
-    badge.className = 'badge ' + d.status;
-  }
-  if(['deploying','queued','recovering','deleting'].includes(d.status)) setTimeout(poll,2000); else if(wasDeploying) location.reload();
-}
-poll();
 
+function normalizeCarriageReturns(text){
+  return (text || '').replace(/\r\n/g, '\n').split('\n').map(line => {
+    if(!line.includes('\r')) return line;
+    const parts = line.split('\r').filter(p => p.length > 0);
+    return parts.length ? parts[parts.length - 1] : '';
+  }).join('\n');
+}
+
+function isErrorLine(line){
+  return /^(FAILED:|Readiness failed:|ERROR\b|fatal:|Traceback\b|Caused by:)/i.test(line.trim()) ||
+         /\bfailed \(exit [1-9]/i.test(line);
+}
+
+function fmtDuration(sec){
+  const s = Math.max(0, Math.floor(sec || 0));
+  if(s < 60) return s + 's';
+  const m = Math.floor(s / 60), rem = s % 60;
+  if(m < 60) return `${m}m ${String(rem).padStart(2,'0')}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${String(m % 60).padStart(2,'0')}m`;
+}
+
+function fmtTimer(sec){
+  const s = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(s / 60), rem = s % 60;
+  return `${String(m).padStart(2,'0')}:${String(rem).padStart(2,'0')}`;
+}
+
+function fmtDateTime(ts){
+  if(!ts) return '-';
+  const d = new Date(ts * 1000);
+  return d.toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit'});
+}
+
+function deployStages(){
+  const list = [{ key: 'queued', label: 'Queued' }];
+  if(appMethod === 'image'){
+    list.push({ key: 'preparing', label: 'Pull' });
+  } else {
+    list.push({ key: 'preparing', label: 'Fetch' });
+    list.push({ key: 'building', label: 'Build' });
+  }
+  list.push({ key: 'starting', label: 'Start' });
+  list.push({ key: 'readiness', label: 'Health' });
+  if(appIsPublic) list.push({ key: 'switching', label: 'Route' });
+  list.push({ key: 'committed', label: 'Live' });
+  return list;
+}
+
+let lastPollData = null;
+let serverOffsetSec = 0;
+let lastLogRender = null;
+let logJobKeys = new Set();
+// Only user clicks are recorded; default open/closed state is recomputed each render.
+const toggleOverrides = new Map();
+
+function renderStepper(data){
+  const card = document.getElementById('progress_card');
+  const jobs = data.jobs || [];
+  const active = data.active_job;
+  const latestDeploy = active || jobs.find(j => j.kind === 'deploy');
+  if(!latestDeploy){
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = '';
+  const isLive = latestDeploy.state === 'running' || latestDeploy.state === 'pending';
+  const nowServer = (Date.now() / 1000) - serverOffsetSec;
+  const baseTs = latestDeploy.started_at || latestDeploy.created_at;
+  const elapsed = latestDeploy.finished_at && !isLive
+    ? (latestDeploy.finished_at - baseTs)
+    : (baseTs ? nowServer - baseTs : 0);
+
+  document.getElementById('prog_title').textContent = `Job #${latestDeploy.id} · ${latestDeploy.kind}`;
+  document.getElementById('prog_sub').textContent = latestDeploy.summary ? `(${latestDeploy.summary})` : '';
+  const pBadge = document.getElementById('prog_badge');
+  pBadge.textContent = latestDeploy.state;
+  pBadge.className = 'badge ' + latestDeploy.state;
+  document.getElementById('prog_timer').textContent = fmtTimer(elapsed);
+
+  const stepper = document.getElementById('prog_stepper');
+  if(latestDeploy.kind !== 'deploy'){
+    stepper.innerHTML = `<span class="step-pill ${latestDeploy.state === 'failed' ? 'error' : (isLive ? 'active' : 'done')}">${escHtml(latestDeploy.kind)} (${escHtml(latestDeploy.stage)})</span>`;
+    return;
+  }
+
+  const stages = deployStages();
+  let curIdx = stages.findIndex(s => s.key === latestDeploy.stage);
+  if(latestDeploy.state === 'done') curIdx = stages.length;
+  else if(curIdx === -1 && latestDeploy.stage === 'switching') curIdx = stages.length - 1;
+
+  stepper.innerHTML = stages.map((st, idx) => {
+    let cls = 'step-pill';
+    let icon = '○';
+    if(latestDeploy.state === 'done' || idx < curIdx){
+      cls += ' done'; icon = '✓';
+    } else if(idx === curIdx){
+      if(latestDeploy.state === 'failed'){ cls += ' error'; icon = '✗'; }
+      else if(latestDeploy.state === 'cancelled'){ cls += ' error'; icon = '–'; }
+      else { cls += ' active'; icon = '●'; }
+    }
+    const arrow = idx < stages.length - 1 ? '<span class="step-arrow">&rarr;</span>' : '';
+    return `<span class="${cls}">${icon} ${escHtml(st.label)}</span>${arrow}`;
+  }).join('');
+}
+
+function parseLogJobs(raw){
+  const clean = normalizeCarriageReturns(raw);
+  const lines = clean.split('\n');
+  const jobs = [];
+  let curJob = null;
+  let curStep = null;
+
+  function ensureJob(title, key){
+    curJob = { title, key, steps: [], hasError: false, succeeded: false };
+    jobs.push(curJob);
+    curStep = null;
+  }
+  function ensureStep(title, key){
+    if(!curJob) ensureJob('Output', 'preamble');
+    curStep = { title, key, lines: [], hasError: false };
+    curJob.steps.push(curStep);
+  }
+
+  lines.forEach(line => {
+    const jobMatch = line.match(/^Job (\d+): (\w+)/);
+    if(jobMatch){
+      ensureJob(line, `job-${jobMatch[1]}`);
+      return;
+    }
+    if(line.startsWith('$ ')){
+      const title = line.slice(2).trim();
+      const idx = curJob ? curJob.steps.length : 0;
+      ensureStep(title, `${curJob ? curJob.key : 'pre'}-s${idx}-${title}`);
+      return;
+    }
+    if(line.startsWith('Readiness: ')){
+      const idx = curJob ? curJob.steps.length : 0;
+      ensureStep('Readiness check', `${curJob ? curJob.key : 'pre'}-s${idx}-readiness`);
+    }
+    if(!curStep) ensureStep('Details', `${curJob ? curJob.key : 'pre'}-details`);
+    if(line !== '' || curStep.lines.length > 0){
+      curStep.lines.push(line);
+      if(isErrorLine(line)){
+        curStep.hasError = true;
+        if(curJob) curJob.hasError = true;
+      }
+      if(line.startsWith('Deployment succeeded:') && curJob){
+        curJob.succeeded = true;
+      }
+    }
+  });
+  return jobs;
+}
+
+function renderLogSections(raw, activeStatus, force){
+  const el = document.getElementById('log');
+  // Re-rendering identical output every poll would reset text selection and scroll.
+  const signature = activeStatus + '\u0000' + (raw || '');
+  if(!force && signature === lastLogRender) return;
+  lastLogRender = signature;
+
+  const atBottom = el.scrollHeight - el.scrollTop <= el.clientHeight + 40;
+  const trimmed = (raw || '').trim();
+  if(!trimmed || trimmed === '(no deploys yet)'){
+    el.textContent = trimmed || '(no deploys yet)';
+    logJobKeys = new Set();
+    return;
+  }
+
+  const jobs = parseLogJobs(raw);
+  logJobKeys = new Set(jobs.map(j => j.key));
+  const isActive = ACTIVE_STATUSES.includes(activeStatus);
+  const html = jobs.map((job, ji) => {
+    const isLatestJob = ji === jobs.length - 1;
+    const jobOpen = toggleOverrides.has(job.key)
+      ? toggleOverrides.get(job.key)
+      : (isLatestJob || job.hasError);
+    const jobStatus = job.hasError
+      ? '<span class="badge failed">failed</span>'
+      : (job.succeeded ? '<span class="badge done">done</span>'
+        : (isLatestJob && isActive ? '<span class="badge deploying">running</span>' : ''));
+
+    const stepsHtml = job.steps.map((step, si) => {
+      const isLastStep = isLatestJob && si === job.steps.length - 1;
+      const stepOpen = toggleOverrides.has(step.key)
+        ? toggleOverrides.get(step.key)
+        : (step.hasError || (isLastStep && isActive) || (isLatestJob && job.steps.length <= 2));
+      const stepCls = step.hasError ? 'error' : (isLastStep && isActive ? 'active' : 'done');
+      const icon = step.hasError ? '✗' : (isLastStep && isActive ? '●' : '✓');
+      const linesHtml = step.lines.map(l => {
+        const rendered = ansiToHtml(l) || ' ';
+        return isErrorLine(l) ? `<div class="log-err">${rendered}</div>` : rendered;
+      }).join('\n');
+      return `<details class="log-step ${stepCls}" data-key="${escHtml(step.key)}" ${stepOpen ? 'open' : ''}>` +
+        `<summary><span>${icon} ${escHtml(step.title)}</span><small>${step.lines.length} line(s)</small></summary>` +
+        `<div class="log-lines">${linesHtml}</div></details>`;
+    }).join('');
+
+    return `<details class="log-job" data-key="${escHtml(job.key)}" ${jobOpen ? 'open' : ''}>` +
+      `<summary><span>${escHtml(job.title)}</span><span>${jobStatus}</span></summary>` +
+      `<div class="log-job-body">${stepsHtml}</div></details>`;
+  }).join('');
+
+  el.innerHTML = html;
+  if(atBottom) el.scrollTop = el.scrollHeight;
+}
+
+// Delegated once: a summary click is the only thing that records an override.
+// (A per-render "toggle" listener also fires for the initial open attribute,
+// which would pin every default-open section open forever.)
+document.getElementById('log').addEventListener('click', e => {
+  const summary = e.target.closest('summary');
+  if(!summary) return;
+  const det = summary.parentElement;
+  if(det && det.dataset.key) toggleOverrides.set(det.dataset.key, !det.open);
+});
+
+function openJobLog(id){
+  const key = `job-${id}`;
+  toggleOverrides.set(key, true);
+  if(lastPollData) renderLogSections(lastPollData.log, lastPollData.status, true);
+  const det = document.querySelector(`#log details[data-key="${key}"]`);
+  if(det) det.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+}
+
+function renderJobsTable(data){
+  const card = document.getElementById('jobs_card');
+  const tbody = document.getElementById('jobs_body');
+  const jobs = data.jobs || [];
+  if(!jobs.length){
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = '';
+  const nowServer = (Date.now() / 1000) - serverOffsetSec;
+  tbody.innerHTML = jobs.map(j => {
+    const start = j.started_at || j.created_at;
+    const dur = j.finished_at && start
+      ? fmtDuration(j.finished_at - start)
+      : (j.state === 'running' && start ? fmtDuration(nowServer - start) : '-');
+    const hasLog = logJobKeys.has(`job-${j.id}`);
+    return `<tr${hasLog ? ` class="clickable" data-job="${Number(j.id)}"` : ''}>` +
+      `<td><code>#${escHtml(j.id)}</code></td>` +
+      `<td><b>${escHtml(j.kind)}</b></td>` +
+      `<td><span class="badge ${escHtml(j.state)}">${escHtml(j.state)}</span></td>` +
+      `<td><code>${escHtml(j.stage)}</code></td>` +
+      `<td>${j.summary ? `<code>${escHtml(j.summary)}</code>` : '<span class="mut">-</span>'}</td>` +
+      `<td style="font-variant-numeric:tabular-nums">${escHtml(dur)}</td>` +
+      `<td class="mut">${escHtml(fmtDateTime(j.started_at || j.created_at))}</td>` +
+      `<td style="max-width:260px;word-break:break-word">${j.error ? `<span style="color:#dc2626">${escHtml(j.error)}</span>` : '<span class="mut">-</span>'}</td>` +
+      `</tr>`;
+  }).join('');
+}
+
+document.getElementById('jobs_body').addEventListener('click', e => {
+  const row = e.target.closest('tr[data-job]');
+  if(row) openJobLog(row.dataset.job);
+});
+
+function renderDeployments(data, force){
+  renderStepper(data);
+  renderLogSections(data.log, data.status, force);
+  renderJobsTable(data);
+}
+
+/* ---------- Polling ---------- */
+let logTimer = null;
+let sawActive = wasDeploying;
+async function poll(){
+  if(logTimer){ clearTimeout(logTimer); logTimer = null; }
+  try{
+    const res = await fetch(`/apps/${name}/log.json`);
+    if(res.status === 404){ location.href = '/'; return; }  // app was deleted
+    const d = await res.json();
+    lastPollData = d;
+    if(d.now) serverOffsetSec = (Date.now() / 1000) - d.now;
+
+    const badge = document.getElementById('st');
+    if(badge && d.status && badge.textContent !== d.status){
+      badge.textContent = d.status;
+      badge.className = 'badge ' + d.status;
+    }
+
+    const active = ACTIVE_STATUSES.includes(d.status);
+    document.getElementById('tab_live').hidden = !active;
+    if(activeTab === 'deployments') renderDeployments(d);
+    if(active) sawActive = true;
+    document.getElementById('log_status').textContent = active ? 'Streaming live…' : 'Idle';
+    if(active){
+      logTimer = setTimeout(poll, 1500);
+    } else if(sawActive){
+      location.reload();  // refresh action buttons/overview; the #tab hash survives
+    } else {
+      logTimer = setTimeout(poll, 10000);
+    }
+  } catch(e){
+    logTimer = setTimeout(poll, 3000);
+  }
+}
+
+setInterval(() => {
+  if(!lastPollData || activeTab !== 'deployments') return;
+  const active = lastPollData.active_job;
+  if(active && (active.state === 'running' || active.state === 'pending')){
+    renderStepper(lastPollData);
+    renderJobsTable(lastPollData);
+  }
+}, 1000);
+
+/* ---------- Live container logs ---------- */
+const RT_MAX_LINES = 5000;
+const rt = { container: undefined, since: null, skip: 0, lines: [], paused: false, timer: null, filter: '' };
+const rtEl = document.getElementById('rt_log');
+
+function stripAnsi(s){ return (s || '').replace(/(?:\x1b|\u001b)\[[0-9;?]*[A-Za-z]/g, ''); }
+
+function fmtLogTs(ts){
+  // Docker gives nanoseconds; Date parsing is only reliable to milliseconds.
+  const d = new Date(ts.replace(/(\.\d{3})\d+/, '$1'));
+  if(isNaN(d)) return ts;
+  return d.toLocaleString([], {month:'short', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false});
+}
+
+function rtMatches(line){
+  return line.sep || !rt.filter || stripAnsi(line.text).toLowerCase().includes(rt.filter);
+}
+
+function rtLineHtml(line){
+  if(line.sep) return `<div class="rt-sep">${escHtml(line.text)}</div>`;
+  const ts = document.getElementById('rt_ts').checked ? `<span class="rt-ts">${escHtml(fmtLogTs(line.ts))}</span>` : '';
+  return `<div class="rt-line">${ts}${ansiToHtml(normalizeCarriageReturns(line.text)) || ' '}</div>`;
+}
+
+function rtAtBottom(){ return rtEl.scrollHeight - rtEl.scrollTop <= rtEl.clientHeight + 40; }
+
+function rtRenderAll(){
+  const shown = rt.lines.filter(rtMatches);
+  if(!shown.length){
+    rtEl.innerHTML = `<span class="mut">${rt.lines.length ? 'No lines match the filter.' : 'No output yet.'}</span>`;
+  } else {
+    rtEl.innerHTML = shown.map(rtLineHtml).join('');
+  }
+  rtEl.scrollTop = rtEl.scrollHeight;
+  document.getElementById('rt_foot').textContent = rt.lines.length
+    ? `${shown.length} of ${rt.lines.length} line(s) shown` + (rt.lines.length >= RT_MAX_LINES * 0.9 ? ` · oldest lines drop after ${RT_MAX_LINES}` : '')
+    : '';
+}
+
+function rtAppend(newLines){
+  if(!newLines.length) return;
+  const wasEmpty = !rt.lines.length;
+  rt.lines.push(...newLines);
+  if(rt.lines.length > RT_MAX_LINES || wasEmpty){
+    // Trim with headroom so a full re-render happens rarely, not on every poll.
+    if(rt.lines.length > RT_MAX_LINES) rt.lines.splice(0, rt.lines.length - Math.floor(RT_MAX_LINES * 0.9));
+    rtRenderAll();
+    return;
+  }
+  const stick = rtAtBottom();
+  const html = newLines.filter(rtMatches).map(rtLineHtml).join('');
+  if(html){
+    if(!rtEl.querySelector('.rt-line, .rt-sep')) rtEl.innerHTML = '';
+    rtEl.insertAdjacentHTML('beforeend', html);
+  }
+  if(stick) rtEl.scrollTop = rtEl.scrollHeight;
+  const shown = rtEl.querySelectorAll('.rt-line').length;
+  document.getElementById('rt_foot').textContent = `${shown} of ${rt.lines.length} line(s) shown`;
+}
+
+function rtShowState(d){
+  const badge = document.getElementById('rt_state');
+  const status = document.getElementById('rt_status');
+  badge.hidden = !d.container;
+  badge.textContent = d.state;
+  badge.className = 'badge ' + d.state;
+  if(rt.paused) status.textContent = 'Paused';
+  else if(!d.container || d.state === 'missing') status.textContent = 'No container yet. Deploy the app to see its output.';
+  else if(d.state === 'running') status.textContent = 'Live · updates every 2s';
+  else status.textContent = 'Container is not running; showing its last output.';
+  if(d.error) status.textContent += ' · ' + d.error;
+}
+
+function rtReset(){
+  rt.container = undefined; rt.since = null; rt.skip = 0; rt.lines = [];
+  rtEl.textContent = 'loading…';
+  document.getElementById('rt_foot').textContent = '';
+}
+
+async function pollRuntime(){
+  if(rt.timer){ clearTimeout(rt.timer); rt.timer = null; }
+  if(activeTab !== 'logs' || rt.paused) return;
+  if(document.hidden){ rt.timer = setTimeout(pollRuntime, 2000); return; }
+  let delay = 2000;
+  try{
+    const params = new URLSearchParams({ tail: document.getElementById('rt_tail').value });
+    if(rt.since){ params.set('since', rt.since); params.set('skip', rt.skip); }
+    const res = await fetch(`/apps/${name}/runtime-log.json?${params}`);
+    if(res.status === 404){ location.href = '/'; return; }
+    const d = await res.json();
+    if(activeTab !== 'logs' || rt.paused) return;  // tab changed while the request was in flight
+
+    const incoming = [];
+    if(rt.container !== undefined && d.container && d.container !== rt.container){
+      // New deployment: its lines are all newer than `since`, so just mark the switch.
+      incoming.push({ sep: true, text: `── new container ${d.container} ──` });
+    }
+    if(d.truncated) incoming.push({ sep: true, text: '── output skipped (too many lines between updates) ──' });
+    rt.container = d.container || null;
+    for(const line of d.lines || []){
+      if(line.ts === rt.since) rt.skip += 1;
+      else { rt.since = line.ts; rt.skip = 1; }
+      incoming.push(line);
+    }
+    if(!rt.lines.length && !incoming.length){
+      rtEl.innerHTML = `<span class="mut">${d.container && d.state !== 'missing' ? 'No output yet.' : 'No container output to show.'}</span>`;
+    }
+    rtAppend(incoming);
+    rtShowState(d);
+    if(d.state !== 'running') delay = 5000;
+  } catch(e){
+    delay = 4000;
+  }
+  if(activeTab === 'logs' && !rt.paused) rt.timer = setTimeout(pollRuntime, delay);
+}
+
+let rtFilterTimer = null;
+document.getElementById('rt_filter').addEventListener('input', e => {
+  clearTimeout(rtFilterTimer);
+  rtFilterTimer = setTimeout(() => { rt.filter = e.target.value.trim().toLowerCase(); rtRenderAll(); }, 150);
+});
+document.getElementById('rt_ts').addEventListener('change', rtRenderAll);
+document.getElementById('rt_tail').addEventListener('change', () => { rtReset(); pollRuntime(); });
+document.getElementById('rt_clear').addEventListener('click', () => { rt.lines = []; rtRenderAll(); });
+document.getElementById('rt_pause').addEventListener('click', e => {
+  rt.paused = !rt.paused;
+  e.target.textContent = rt.paused ? 'Resume' : 'Pause';
+  document.getElementById('rt_status').textContent = rt.paused ? 'Paused' : 'Resuming…';
+  if(!rt.paused) pollRuntime();
+});
+
+/* ---------- Monitoring ---------- */
 let appRange = '1h';
 let statsTimer = null;
 
@@ -163,7 +705,9 @@ function setAppRange(r){
 
 async function pollStats(){
   if(statsTimer){ clearTimeout(statsTimer); statsTimer = null; }
-  const card = document.getElementById('stats_card');
+  if(activeTab !== 'monitoring') return;  // charts only poll while visible
+  const body = document.getElementById('stats_body');
+  const empty = document.getElementById('stats_empty');
   try {
     const res = await fetch(`/apps/${name}/stats.json?range=${encodeURIComponent(appRange)}`);
     const data = await res.json();
@@ -211,13 +755,18 @@ async function pollStats(){
         { key: 'block_write_rate', label: 'Write', color: '#ec4899' }
       ], { title: 'Block I/O Rate', format: fmtRate });
 
-      if(card) card.style.display = '';
-    } else if(card){
-      card.style.display = 'none';
+      body.hidden = false;
+      empty.hidden = true;
+    } else {
+      body.hidden = true;
+      empty.hidden = false;
+      empty.textContent = 'No metrics yet. Samples appear once the container is running (the worker samples every 30s).';
     }
   } catch(e){}
-  statsTimer = setTimeout(pollStats, 10000);
+  if(activeTab === 'monitoring') statsTimer = setTimeout(pollStats, 10000);
 }
-pollStats();
+
+showTab(tabFromHash() || (wasDeploying ? 'deployments' : 'overview'));
+poll();
 </script>
 {% endblock %}

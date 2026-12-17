@@ -42,8 +42,9 @@ class JobStore:
                                "previous": json.loads(app["active"]) if app["active"] else None,
                                "candidate": f"deployer-{row['name']}-j{row['id']}"}
             serialized = json.dumps(payload)
-            conn.execute("UPDATE jobs SET state='running',payload=? WHERE id=?", (serialized, row["id"]))
-            return Job.from_row({**dict(row), "state": "running", "payload": serialized})
+            now = time.time()
+            conn.execute("UPDATE jobs SET state='running',payload=?,started_at=? WHERE id=?", (serialized, now, row["id"]))
+            return Job.from_row({**dict(row), "state": "running", "payload": serialized, "started_at": now})
 
     def get(self, job_id):
         with self.db.transaction() as conn:
@@ -55,13 +56,31 @@ class JobStore:
             rows = conn.execute("SELECT * FROM jobs" + (" WHERE state=?" if state else "") + " ORDER BY id", (state,) if state else ())
             return [Job.from_row(row) for row in rows]
 
-    def progress(self, job_id, stage, payload):
+    def for_app(self, name, limit=20):
         with self.db.transaction() as conn:
-            conn.execute("UPDATE jobs SET stage=?,payload=? WHERE id=?", (stage, json.dumps(payload), job_id))
+            rows = conn.execute("SELECT * FROM jobs WHERE name=? ORDER BY id DESC LIMIT ?", (name, limit)).fetchall()
+            return [Job.from_row(row) for row in rows]
 
-    def finish(self, job_id, state="done", error=""):
+    def open_for_app(self, name):
         with self.db.transaction() as conn:
-            conn.execute("UPDATE jobs SET state=?,error=?,payload='{}' WHERE id=?", (state, error, job_id))
+            rows = conn.execute("SELECT * FROM jobs WHERE name=? AND state IN ('pending','running') ORDER BY id",
+                                (name,)).fetchall()
+            return [Job.from_row(row) for row in rows]
+
+    def progress(self, job_id, stage, payload, summary=None):
+        with self.db.transaction() as conn:
+            if summary is None:
+                conn.execute("UPDATE jobs SET stage=?,payload=? WHERE id=?", (stage, json.dumps(payload), job_id))
+            else:
+                conn.execute("UPDATE jobs SET stage=?,payload=?,summary=? WHERE id=?", (stage, json.dumps(payload), summary, job_id))
+
+    def finish(self, job_id, state="done", error="", summary=None):
+        now = time.time()
+        with self.db.transaction() as conn:
+            if summary is None:
+                conn.execute("UPDATE jobs SET state=?,error=?,payload='{}',finished_at=? WHERE id=?", (state, error, now, job_id))
+            else:
+                conn.execute("UPDATE jobs SET state=?,error=?,payload='{}',finished_at=?,summary=? WHERE id=?", (state, error, now, summary, job_id))
         self.prune_history()
 
     def prune_history(self, keep=1000):
@@ -87,6 +106,6 @@ class JobStore:
             row = conn.execute("SELECT name,kind FROM jobs WHERE id=?", (job_id,)).fetchone()
             if row["kind"] == "deploy":
                 conn.execute("UPDATE jobs SET state='cancelled' WHERE name=? AND kind='deploy' AND state='pending'", (row["name"],))
-                conn.execute("UPDATE jobs SET state='pending',stage='queued',payload='{}' WHERE id=?", (job_id,))
+                conn.execute("UPDATE jobs SET state='pending',stage='queued',payload='{}',started_at=0,finished_at=0 WHERE id=?", (job_id,))
             else:
-                conn.execute("UPDATE jobs SET state='pending',stage='queued' WHERE id=?", (job_id,))
+                conn.execute("UPDATE jobs SET state='pending',stage='queued',started_at=0,finished_at=0 WHERE id=?", (job_id,))
