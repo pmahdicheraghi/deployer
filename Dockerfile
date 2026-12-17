@@ -1,4 +1,4 @@
-FROM python:3.12.14-slim-bookworm
+FROM mirror-docker.runflare.com/library/python:3.12.14-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=docker:29.8.1-cli /usr/local/bin/docker /usr/local/bin/docker
