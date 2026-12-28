@@ -87,7 +87,7 @@
   <div style="overflow-x:auto;margin-top:10px">
     <table>
       <thead>
-        <tr><th>Job</th><th>Operation</th><th>Status</th><th>Stage</th><th>Ref</th><th>Duration</th><th>Started</th><th>Error</th></tr>
+        <tr><th>Job</th><th>Operation</th><th>Status</th><th>Stage</th><th>Ref</th><th>Duration</th><th title="Asia/Tehran (IRST, +03:30)">Started (IRST)</th><th>Error</th></tr>
       </thead>
       <tbody id="jobs_body"></tbody>
     </table>
@@ -280,8 +280,7 @@ function fmtTimer(sec){
 
 function fmtDateTime(ts){
   if(!ts) return '-';
-  const d = new Date(ts * 1000);
-  return d.toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit'});
+  return fmtDateTimeTz(ts, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit'});
 }
 
 function deployStages(){
@@ -531,17 +530,19 @@ function renderJobsTable(data){
   document.getElementById('jobs_count').textContent = `(${jobs.length})`;
   if(!card.open) return;
 
-  const sig = jobs.map(j => `${j.id}:${j.state}:${j.stage}:${j.finished_at || 0}:${j.error || ''}`).join('|');
+  const nowServer = (Date.now() / 1000) - serverOffsetSec;
+  const agos = jobs.map(j => fmtTimeAgo(j.started_at || j.created_at, nowServer));
+  const sig = jobs.map((j, i) => `${j.id}:${j.state}:${j.stage}:${j.finished_at || 0}:${j.error || ''}:${agos[i]}`).join('|');
   if(sig === lastJobsSig) return;
   lastJobsSig = sig;
 
-  const nowServer = (Date.now() / 1000) - serverOffsetSec;
-  tbody.innerHTML = jobs.map(j => {
+  tbody.innerHTML = jobs.map((j, i) => {
     const start = j.started_at || j.created_at;
     const isRunning = j.state === 'running' && start;
     const dur = j.finished_at && start
       ? fmtDuration(j.finished_at - start)
       : (isRunning ? fmtDuration(nowServer - start) : '-');
+    const started = start ? `${escHtml(agos[i])}<br><small>${escHtml(fmtDateTime(start))}</small>` : '-';
     return `<tr>` +
       `<td><code>#${escHtml(j.id)}</code></td>` +
       `<td><b>${escHtml(j.kind)}</b></td>` +
@@ -549,7 +550,7 @@ function renderJobsTable(data){
       `<td><code>${escHtml(j.stage)}</code></td>` +
       `<td>${j.summary ? `<code>${escHtml(j.summary)}</code>` : '<span class="mut">-</span>'}</td>` +
       `<td style="font-variant-numeric:tabular-nums"${isRunning ? ` data-dur-start="${Number(start)}"` : ''}>${escHtml(dur)}</td>` +
-      `<td class="mut">${escHtml(fmtDateTime(j.started_at || j.created_at))}</td>` +
+      `<td class="mut" title="Asia/Tehran (IRST, +03:30)">${started}</td>` +
       `<td style="max-width:260px;word-break:break-word">${j.error ? `<span style="color:#dc2626">${escHtml(j.error)}</span>` : '<span class="mut">-</span>'}</td>` +
       `</tr>`;
   }).join('');
@@ -631,7 +632,7 @@ function fmtLogTs(ts){
   // Docker gives nanoseconds; Date parsing is only reliable to milliseconds.
   const d = new Date(ts.replace(/(\.\d{3})\d+/, '$1'));
   if(isNaN(d)) return ts;
-  return d.toLocaleString([], {month:'short', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false});
+  return fmtDateTimeTz(d.getTime() / 1000, {month:'short', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit'});
 }
 
 function rtMatches(line){

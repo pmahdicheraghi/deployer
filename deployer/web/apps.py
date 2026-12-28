@@ -1,7 +1,9 @@
 """Dashboard routes only read state or persist jobs and configuration."""
+from datetime import datetime, timedelta, timezone
 import re
 import shutil
 import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 
@@ -305,6 +307,13 @@ def stats_json(name):
     return jsonify(stats=stats, history=downsample(history), range=range_key)
 
 
+try:
+    TEHRAN_TZ = ZoneInfo("Asia/Tehran")
+except ZoneInfoNotFoundError:
+    # Iran abolished DST in 2022, so IRST (+03:30) is exact if tzdata is absent in slim images.
+    TEHRAN_TZ = timezone(timedelta(hours=3, minutes=30), "IRST")
+
+
 @bp.app_template_filter("timestamp")
 def timestamp(value):
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(value))
+    return datetime.fromtimestamp(float(value), TEHRAN_TZ).strftime("%Y-%m-%d %H:%M")

@@ -199,3 +199,44 @@ def test_live_json_endpoints_and_page_scripts(web):
             assert page.status_code == 200
             for script in re.findall(r"<script>(.*?)</script>", page.text, re.S):
                 subprocess.run([node, "--check"], input=script, text=True, encoding="utf-8", check=True)
+
+
+def test_tehran_timezone_relative_time_and_logo(web):
+    import shutil
+    import subprocess
+    from datetime import datetime, timezone
+    from deployer.web.apps import timestamp
+
+    client, services = web
+    # 2026-12-28 14:26:11 UTC == 2026-12-28 17:56:11 Asia/Tehran (+03:30)
+    epoch = int(datetime(2026, 12, 28, 14, 26, 11, tzinfo=timezone.utc).timestamp())
+    assert timestamp(epoch) == "2026-12-28 17:56"
+
+    app = services["apps"].get("demo")
+    services["apps"].activate("demo", {**(app["active"] or config()), "container": "old", "deployed_at": epoch})
+    apps_data = client.get("/apps.json", base_url="https://deploy.example.com").get_json()
+    assert apps_data["apps"][0]["deployed_text"] == "2026-12-28 17:56"
+
+    logo = client.get("/static/logo.svg", base_url="https://deploy.example.com")
+    assert logo.status_code == 200
+    assert logo.mimetype == "image/svg+xml"
+    assert b"<svg" in logo.data
+
+    page = client.get("/", base_url="https://deploy.example.com").text
+    assert "/static/logo.svg" in page
+    node = shutil.which("node")
+    if node:
+        helpers = re.search(r"const APP_TZ = .*?\nfunction fmtDateTimeTz\(.*?\n\}", page, re.S).group()
+        check = (
+            f"const epoch={epoch};"
+            "console.log(JSON.stringify({"
+            "now: fmtTimeAgo(epoch, epoch + 10),"
+            "min: fmtTimeAgo(epoch, epoch + 180),"
+            "hr: fmtTimeAgo(epoch, epoch + 7200),"
+            "day: fmtTimeAgo(epoch, epoch + 172800),"
+            "tz: fmtDateTimeTz(epoch, {hour:'2-digit', minute:'2-digit'}),"
+            "mid: fmtDateTimeTz(Date.UTC(2026,11,28,20,30)/1000, {hour:'2-digit', minute:'2-digit'})"
+            "}));"
+        )
+        out = json.loads(subprocess.run([node], input=helpers + "\n" + check, text=True, capture_output=True, check=True).stdout)
+        assert out == {"now": "just now", "min": "3m ago", "hr": "2h ago", "day": "2d ago", "tz": "17:56", "mid": "00:00"}

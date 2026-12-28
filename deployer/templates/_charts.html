@@ -15,8 +15,7 @@ function fmtRate(bps){
 function fmtPct(v){ return (Number(v) || 0).toFixed(1) + '%'; }
 function fmtNum(v){ return (Number(v) || 0).toFixed(2); }
 function fmtTime(ts){
-  const d = new Date((Number(ts) || 0) * 1000);
-  return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  return fmtDateTimeTz(ts, {hour:'2-digit', minute:'2-digit'});
 }
 
 function renderTimeChart(containerId, points, series, opts){
