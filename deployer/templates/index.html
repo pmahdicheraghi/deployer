@@ -1,17 +1,17 @@
 {% extends "base.html" %}{% block body %}
 <div class="bar"><h2 style="margin:0">Apps</h2><a class="btn" href="/apps/new">+ New app</a></div>
 <p class="mut">Apps deploy as subdomains of <code>{{ base_domain }}</code> or custom domains.</p>
-<div id="apps_list">
+<div id="apps_list" style="overflow-x:auto">
 {% if apps %}
-<table style="margin-top:12px"><tr><th>Name</th><th>Domain</th><th>Source</th><th>Status</th><th>Commit</th><th title="Asia/Tehran (IRST, +03:30)">Deployed (IRST)</th><th></th></tr>
+<table class="apps-table" style="margin-top:12px"><tr><th>Name</th><th>Domain</th><th>Source</th><th>Status</th><th>Commit</th><th title="Asia/Tehran (IRST, +03:30)">Deployed (IRST)</th><th></th></tr>
 {% for a in apps %}<tr>
 <td><a href="/apps/{{ a.name }}"><b>{{ a.name }}</b></a></td>
-<td><a href="https://{{ a.active_domain }}" target="_blank" rel="noopener">{{ a.active_domain }}</a>{% if a.active and a.domain != a.active_domain %}<br><small>Saved: {{ a.domain }}</small>{% endif %}</td>
-<td>{% if a.method == 'github_app' %}{{ a.repo_full_name }} <span class="mut">({{ a.branch }})</span>{% elif a.method == 'image' %}<code>{{ a.image }}</code> <span class="mut">· docker</span>{% else %}{{ a.provider }} · manual <span class="mut">({{ a.branch }})</span>{% endif %}</td>
+<td>{% if a.active_domain %}<a href="https://{{ a.active_domain }}" target="_blank" rel="noopener">{{ a.active_domain }}</a>{% if a.active and a.domain != a.active_domain %}<br><small>Saved: {{ a.domain }}</small>{% endif %}{% else %}<span class="mut">internal</span>{% endif %}</td>
+<td class="src-cell">{% if a.method == 'github_app' %}{{ a.repo_full_name }} <span class="mut nowrap">({{ a.branch }})</span>{% elif a.method == 'image' %}<code>{{ a.image }}</code> <span class="mut nowrap">· docker</span>{% else %}{{ a.provider }} · manual <span class="mut nowrap">({{ a.branch }})</span>{% endif %}</td>
 <td><span class="badge {{ a.live }}">{{ a.live }}</span></td>
 <td><code>{{ a.sha or '-' }}</code></td>
 <td class="mut">{{ a.deployed_at | int | timestamp if a.deployed_at else '-' }}</td>
-<td><form method="post" action="/apps/{{ a.name }}/deploy" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn ghost">Deploy</button></form></td>
+<td><form method="post" action="/apps/{{ a.name }}/deploy" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn ghost sm">Deploy</button></form></td>
 </tr>{% endfor %}</table>
 {% else %}<div class="card" style="margin-top:12px">No apps yet. Add your first repo to get started.</div>{% endif %}
 </div>
@@ -30,26 +30,28 @@ function renderAppsList(apps, nowSec){
     return;
   }
   const rows = apps.map((a, i) => {
-    const dom = `<a href="https://${escHtml(a.active_domain)}" target="_blank" rel="noopener">${escHtml(a.active_domain)}</a>` +
-      (a.has_active && a.domain !== a.active_domain ? `<br><small>Saved: ${escHtml(a.domain)}</small>` : '');
+    const dom = a.active_domain
+      ? `<a href="https://${escHtml(a.active_domain)}" target="_blank" rel="noopener">${escHtml(a.active_domain)}</a>` +
+        (a.has_active && a.domain !== a.active_domain ? `<br><small>Saved: ${escHtml(a.domain)}</small>` : '')
+      : '<span class="mut">internal</span>';
     const src = a.method === 'github_app'
-      ? `${escHtml(a.repo_full_name)} <span class="mut">(${escHtml(a.branch)})</span>`
+      ? `${escHtml(a.repo_full_name)} <span class="mut nowrap">(${escHtml(a.branch)})</span>`
       : a.method === 'image'
-        ? `<code>${escHtml(a.image)}</code> <span class="mut">· docker</span>`
-        : `${escHtml(a.provider)} · manual <span class="mut">(${escHtml(a.branch)})</span>`;
+        ? `<code>${escHtml(a.image)}</code> <span class="mut nowrap">· docker</span>`
+        : `${escHtml(a.provider)} · manual <span class="mut nowrap">(${escHtml(a.branch)})</span>`;
     const deployed = a.deployed_at
       ? `${escHtml(agos[i])}<br><small>${escHtml(a.deployed_text || '-')}</small>`
       : '-';
     return `<tr>` +
       `<td><a href="/apps/${encodeURIComponent(a.name)}"><b>${escHtml(a.name)}</b></a></td>` +
-      `<td>${dom}</td><td>${src}</td>` +
+      `<td>${dom}</td><td class="src-cell">${src}</td>` +
       `<td><span class="badge ${escHtml(a.live)}">${escHtml(a.live)}</span></td>` +
       `<td><code>${escHtml(a.sha || '-')}</code></td>` +
       `<td class="mut" title="Asia/Tehran (IRST, +03:30)">${deployed}</td>` +
-      `<td><form method="post" action="/apps/${encodeURIComponent(a.name)}/deploy" class="inline"><input type="hidden" name="csrf_token" value="${escHtml(CSRF)}"><button class="btn ghost">Deploy</button></form></td>` +
+      `<td><form method="post" action="/apps/${encodeURIComponent(a.name)}/deploy" class="inline"><input type="hidden" name="csrf_token" value="${escHtml(CSRF)}"><button class="btn ghost sm">Deploy</button></form></td>` +
       `</tr>`;
   }).join('');
-  root.innerHTML = `<table style="margin-top:12px"><tr><th>Name</th><th>Domain</th><th>Source</th><th>Status</th><th>Commit</th><th title="Asia/Tehran (IRST, +03:30)">Deployed (IRST)</th><th></th></tr>${rows}</table>`;
+  root.innerHTML = `<table class="apps-table" style="margin-top:12px"><tr><th>Name</th><th>Domain</th><th>Source</th><th>Status</th><th>Commit</th><th title="Asia/Tehran (IRST, +03:30)">Deployed (IRST)</th><th></th></tr>${rows}</table>`;
 }
 
 livePoll(async () => {
