@@ -76,7 +76,10 @@ class DeploymentService:
         config = {k: v for k, v in frozen.items() if k not in {"active", "delete_requested", "error", "status"}}
         previous = job.payload.get("previous", app["active"])
         candidate = f"deployer-{job.name}-j{job.id}"
+        tag = job.payload.get("tag")
         payload = {"config": config, "previous": previous, "candidate": candidate}
+        if tag:
+            payload["tag"] = tag
         self.jobs.progress(job.id, "preparing", payload)
         self.apps.status(job.name, "deploying")
         values = [config.get("token", ""), *parse_env(config.get("env", "")).values()]
@@ -92,10 +95,12 @@ class DeploymentService:
                 self.docker.pull(image, log, auth=auth)
                 self.track_pulled_image(payload)
                 sha = image.split(":")[-1] if ":" in image else "latest"
+                ref_label = sha
             else:
-                sha, context = self.repository.prepare(config, job.id, log)
+                sha, context = self.repository.prepare(config, job.id, log, ref=f"refs/tags/{tag}") if tag else self.repository.prepare(config, job.id, log)
                 image = f"deployer-{job.name}:{sha}"
-                self.jobs.progress(job.id, "building", payload, summary=sha)
+                ref_label = tag or sha
+                self.jobs.progress(job.id, "building", payload, summary=ref_label)
                 self.docker.build(image, context, log, secrets=values)
             self._check_not_deleted(job.name)
             self.jobs.progress(job.id, "starting", payload)
@@ -125,14 +130,14 @@ class DeploymentService:
             else:
                 self.jobs.progress(job.id, "switching", payload)
             self._check_not_deleted(job.name)
-            active = {**config, "container": candidate, "sha": sha, "deployed_at": int(time.time())}
+            active = {**config, "container": candidate, "sha": ref_label, "deployed_at": int(time.time())}
             self.apps.activate(job.name, active, job.id)
             self.cleanup_committed(payload, log)
             self.repository.cleanup(job.id)
             self.docker.cleanup_images(job.name, log)
             # Log first so a poll that sees the job "done" also sees the success line.
-            log.write(f"Deployment succeeded: {sha}\n"); log.flush()
-            self.jobs.finish(job.id, summary=sha)
+            log.write(f"Deployment succeeded: {ref_label}\n"); log.flush()
+            self.jobs.finish(job.id, summary=ref_label)
         except Exception as error:
             current = self.jobs.get(job.id)
             if current.stage == "committed":

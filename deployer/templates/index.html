@@ -7,7 +7,7 @@
 {% for a in apps %}<tr>
 <td><a href="/apps/{{ a.name }}"><b>{{ a.name }}</b></a></td>
 <td><a href="https://{{ a.active_domain }}" target="_blank" rel="noopener">{{ a.active_domain }}</a>{% if a.active and a.domain != a.active_domain %}<br><small>Saved: {{ a.domain }}</small>{% endif %}</td>
-<td>{% if a.method == 'github_app' %}{{ a.repo_full_name }}{% else %}{{ a.provider }} · manual{% endif %} <span class="mut">({{ a.branch }})</span></td>
+<td>{% if a.method == 'github_app' %}{{ a.repo_full_name }} <span class="mut">({{ a.branch }})</span>{% elif a.method == 'image' %}<code>{{ a.image }}</code> <span class="mut">· docker</span>{% else %}{{ a.provider }} · manual <span class="mut">({{ a.branch }})</span>{% endif %}</td>
 <td><span class="badge {{ a.live }}">{{ a.live }}</span></td>
 <td><code>{{ a.sha or '-' }}</code></td>
 <td class="mut">{{ a.deployed_at | int | timestamp if a.deployed_at else '-' }}</td>
@@ -32,8 +32,11 @@ function renderAppsList(apps, nowSec){
   const rows = apps.map((a, i) => {
     const dom = `<a href="https://${escHtml(a.active_domain)}" target="_blank" rel="noopener">${escHtml(a.active_domain)}</a>` +
       (a.has_active && a.domain !== a.active_domain ? `<br><small>Saved: ${escHtml(a.domain)}</small>` : '');
-    const src = (a.method === 'github_app' ? escHtml(a.repo_full_name) : `${escHtml(a.provider)} · manual`) +
-      ` <span class="mut">(${escHtml(a.branch)})</span>`;
+    const src = a.method === 'github_app'
+      ? `${escHtml(a.repo_full_name)} <span class="mut">(${escHtml(a.branch)})</span>`
+      : a.method === 'image'
+        ? `<code>${escHtml(a.image)}</code> <span class="mut">· docker</span>`
+        : `${escHtml(a.provider)} · manual <span class="mut">(${escHtml(a.branch)})</span>`;
     const deployed = a.deployed_at
       ? `${escHtml(agos[i])}<br><small>${escHtml(a.deployed_text || '-')}</small>`
       : '-';

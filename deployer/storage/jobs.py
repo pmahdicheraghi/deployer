@@ -22,6 +22,8 @@ class JobStore:
             if kind == "deploy":
                 pending = conn.execute("SELECT id FROM jobs WHERE name=? AND kind='deploy' AND state='pending'", (name,)).fetchone()
                 if pending:
+                    if payload is not None:
+                        conn.execute("UPDATE jobs SET payload=? WHERE id=?", (json.dumps(payload), pending["id"]))
                     return pending["id"]
             return conn.execute("INSERT INTO jobs(name,kind,payload,created_at) VALUES (?,?,?,?)",
                                 (name, kind, json.dumps(payload or {}), time.time())).lastrowid
@@ -38,9 +40,12 @@ class JobStore:
             if row["kind"] == "deploy":
                 app = conn.execute("SELECT * FROM apps WHERE name=?", (row["name"],)).fetchone()
                 if app:
+                    tag = payload.get("tag")
                     payload = {"config": json.loads(app["config"]),
                                "previous": json.loads(app["active"]) if app["active"] else None,
                                "candidate": f"deployer-{row['name']}-j{row['id']}"}
+                    if tag:
+                        payload["tag"] = tag
             serialized = json.dumps(payload)
             now = time.time()
             conn.execute("UPDATE jobs SET state='running',payload=?,started_at=? WHERE id=?", (serialized, now, row["id"]))
@@ -103,9 +108,11 @@ class JobStore:
 
     def retry(self, job_id):
         with self.db.transaction() as conn:
-            row = conn.execute("SELECT name,kind FROM jobs WHERE id=?", (job_id,)).fetchone()
+            row = conn.execute("SELECT name,kind,payload FROM jobs WHERE id=?", (job_id,)).fetchone()
             if row["kind"] == "deploy":
                 conn.execute("UPDATE jobs SET state='cancelled' WHERE name=? AND kind='deploy' AND state='pending'", (row["name"],))
-                conn.execute("UPDATE jobs SET state='pending',stage='queued',payload='{}',started_at=0,finished_at=0 WHERE id=?", (job_id,))
+                tag = json.loads(row["payload"]).get("tag")
+                new_payload = json.dumps({"tag": tag}) if tag else "{}"
+                conn.execute("UPDATE jobs SET state='pending',stage='queued',payload=?,started_at=0,finished_at=0 WHERE id=?", (new_payload, job_id))
             else:
                 conn.execute("UPDATE jobs SET state='pending',stage='queued',started_at=0,finished_at=0 WHERE id=?", (job_id,))

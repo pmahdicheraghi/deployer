@@ -40,15 +40,23 @@
 
 {% if app.method == 'image' %}
 <p><b>Docker Image:</b> <code>{{ app.image }}</code></p>
-{% elif app.method == 'github_app' %}
+{% else %}
+{% set on_commit = app.get('deploy_on_commit', True) %}
+{% set on_tag = app.get('deploy_on_tag', False) %}
+{% if app.method == 'github_app' %}
 <p><b>Repo:</b> {{ app.repo_full_name }} <span class="mut">({{ app.branch }})</span> — via connected GitHub account</p>
-<p><small>Deploys automatically on every push to <code>{{ app.branch }}</code>. No webhook setup needed — it's handled by the GitHub App.</small></p>
+<p><small>{% if on_commit and on_tag %}Deploys automatically on pushes to <code>{{ app.branch }}</code> and new tags.{% elif on_commit %}Deploys automatically on every push to <code>{{ app.branch }}</code>.{% elif on_tag %}Deploys automatically on new tags.{% else %}Automatic deploy is disabled (manual deploy only).{% endif %} No webhook setup needed — it's handled by the GitHub App.</small></p>
 {% else %}
 <p><b>Repo:</b> {{ app.repo_url }} <span class="mut">({{ app.branch }})</span></p>
+{% if on_commit or on_tag %}
 <p><b>Webhook URL:</b> <code>{{ webhook }}</code></p>
 <p><b>Webhook secret:</b> <code>{{ app.secret }}</code></p>
-<p><small>{% if app.provider == 'github' %}GitHub → Settings → Webhooks: content type <code>application/json</code>, paste the secret, "Just the push event".
-{% else %}GitLab → Settings → Webhooks: paste the secret as "Secret token", enable "Push events".{% endif %}</small></p>
+<p><small>{% if on_commit and on_tag %}Auto-deploys on pushes to <code>{{ app.branch }}</code> and new tags. {% elif on_commit %}Auto-deploys on pushes to <code>{{ app.branch }}</code>. {% else %}Auto-deploys on new tags. {% endif %}{% if app.provider == 'github' %}GitHub → Settings → Webhooks: content type <code>application/json</code>, paste the secret, "Just the push event".
+{% else %}GitLab → Settings → Webhooks: paste the secret as "Secret token", enable {% if on_commit and on_tag %}"Push events" and "Tag push events"{% elif on_commit %}"Push events"{% else %}"Tag push events"{% endif %}.{% endif %}</small></p>
+{% else %}
+<p><small class="mut">Automatic deploy is disabled (manual deploy only).</small></p>
+{% endif %}
+{% endif %}
 {% endif %}
 </div>
 

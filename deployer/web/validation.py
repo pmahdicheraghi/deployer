@@ -13,6 +13,23 @@ ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 IMAGE = re.compile(r"^(?:[a-zA-Z0-9_.-]+(?::[0-9]+)?/)?[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*(?::[a-zA-Z0-9_.-]+)?(?:@sha256:[a-fA-F0-9]+)?$")
 
 
+def valid_git_ref(ref):
+    return isinstance(ref, str) and bool(ref) and not (
+        ref.startswith(("-", "/", ".")) or ref.endswith(("/", ".", ".lock")) or
+        any(part.startswith(".") for part in ref.split("/")) or
+        any(value in ref for value in ("..", "@{", "//")) or
+        re.search(r"[\s~^:?*\[\]\\\x00-\x1f\x7f]", ref)
+    )
+
+
+def _flag(form, existing, key, default):
+    if f"{key}_present" in form:
+        return form.get(key) in ("1", "true", "True", "on")
+    if existing is None:
+        return form.get(key, "1" if default else "") in ("1", "true", "True", "on")
+    return existing.get(key, default)
+
+
 def validate(form, existing=None):
     settings = services()["settings"]
     name = existing["name"] if existing else form.get("name", "").strip().lower()
@@ -45,13 +62,14 @@ def validate(form, existing=None):
     method = form.get("method", "manual")
     branch = form.get("branch", "main").strip() or "main"
     if method != "image":
-        if (branch.startswith(("-", "/", ".")) or branch.endswith(("/", ".", ".lock")) or
-            any(part.startswith(".") for part in branch.split("/")) or
-            any(value in branch for value in ("..", "@{", "//")) or
-            re.search(r"[\s~^:?*\[\]\\\x00-\x1f\x7f]", branch)):
+        if not valid_git_ref(branch):
             raise ValueError("Invalid Git branch.")
+        deploy_on_commit = _flag(form, existing, "deploy_on_commit", True)
+        deploy_on_tag = _flag(form, existing, "deploy_on_tag", False)
     else:
         branch = ""
+        deploy_on_commit = False
+        deploy_on_tag = False
 
     health_path = form.get("health_path", "").strip()
     if health_path and (not health_path.startswith("/") or health_path.startswith("//") or any(c in health_path for c in "\r\n")):
@@ -78,7 +96,8 @@ def validate(form, existing=None):
     config = dict(name=name, subdomain=subdomain, custom_domain=custom, domain=domain,
         base_domain=settings.base_domain, port=port, branch=branch, env=environment, health_path=health_path,
         secret=existing["secret"] if existing else secrets.token_hex(32), method=method,
-        is_public=is_public, network=network, stateful=stateful, mount_path=mount_path)
+        is_public=is_public, network=network, stateful=stateful, mount_path=mount_path,
+        deploy_on_commit=deploy_on_commit, deploy_on_tag=deploy_on_tag)
 
     if config["method"] == "github_app":
         installation = form.get("installation_id", "")

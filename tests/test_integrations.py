@@ -51,6 +51,14 @@ def test_repository_checkout_never_stores_credentials_or_builds_git_metadata(tmp
     assert not (context / "github-app-private-key.pem").exists()
     assert (context / ".env.example").exists()
 
+    # Annotated tag checkout resolves to the tagged commit.
+    subprocess.run(["git", "-C", str(source), "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                    "tag", "-a", "v1.0.0", "-m", "release"], check=True)
+    tag_sha, _ = checkout.prepare(dict(name="demo", method="manual", provider="github",
+        token="synthetic/token+secret", repo_url="https://example.com/repo.git", branch="main"),
+        2, io.StringIO(), ref="refs/tags/v1.0.0")
+    assert tag_sha == sha
+
 
 def test_settings_require_explicit_session_secret(tmp_path):
     from deployer.config import Settings

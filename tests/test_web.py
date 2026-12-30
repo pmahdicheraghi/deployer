@@ -240,3 +240,107 @@ def test_tehran_timezone_relative_time_and_logo(web):
         )
         out = json.loads(subprocess.run([node], input=helpers + "\n" + check, text=True, capture_output=True, check=True).stdout)
         assert out == {"now": "just now", "min": "3m ago", "hr": "2h ago", "day": "2d ago", "tz": "17:56", "mid": "00:00"}
+
+
+@pytest.mark.parametrize("on_commit,on_tag,ref,extra,expected_status,expected_tag", [
+    (True, False, "refs/heads/main", {}, 202, None),
+    (True, False, "refs/tags/v1.0.0", {}, 200, None),
+    (False, True, "refs/heads/main", {}, 200, None),
+    (False, True, "refs/tags/v1.2.3", {}, 202, "v1.2.3"),
+    (False, True, "refs/tags/v1.2.3", {"deleted": True}, 200, None),
+    (False, True, "refs/tags/v1.2.3", {"after": "0" * 40}, 200, None),
+    (False, True, "refs/tags/--bad", {}, 200, None),
+    (True, True, "refs/heads/main", {}, 202, None),
+    (True, True, "refs/tags/release/2026", {}, 202, "release/2026"),
+    (False, False, "refs/heads/main", {}, 200, None),
+    (False, False, "refs/tags/v1.0.0", {}, 200, None),
+])
+def test_webhook_separates_commit_and_tag_triggers(web, on_commit, on_tag, ref, extra, expected_status, expected_tag):
+    client, services = web
+    form = dict(method="manual", repo_url="https://example.com/demo.git", subdomain="demo", port="80", branch="main",
+                deploy_on_commit_present="1", deploy_on_tag_present="1", csrf_token=csrf(client))
+    if on_commit:
+        form["deploy_on_commit"] = "1"
+    if on_tag:
+        form["deploy_on_tag"] = "1"
+    assert client.post("/apps/demo/edit", base_url="https://deploy.example.com", data=form).status_code == 302
+    assert services["apps"].get("demo")["deploy_on_commit"] is on_commit
+    assert services["apps"].get("demo")["deploy_on_tag"] is on_tag
+
+    body = json.dumps({"ref": ref, **extra}).encode()
+    signature = "sha256=" + hmac.new(b"hook", body, hashlib.sha256).hexdigest()
+    resp = client.post("/webhook/demo", base_url="https://deploy.example.com", data=body,
+                       content_type="application/json", headers={"X-Hub-Signature-256": signature})
+    assert resp.status_code == expected_status
+    jobs = services["jobs"].list("pending")
+    if expected_status == 202:
+        assert len(jobs) == 1
+        assert jobs[0].payload.get("tag") == expected_tag
+    else:
+        assert jobs == []
+
+
+def test_github_app_webhook_supports_tag_trigger(web, monkeypatch):
+    from dataclasses import replace
+    client, services = web
+    monkeypatch.setitem(services, "settings", replace(services["settings"], github_secret="gh-secret"))
+    monkeypatch.setattr(type(services["settings"]), "github_enabled", property(lambda self: True))
+    services["apps"].edit("demo", {
+        **config(), "method": "github_app", "installation_id": "1",
+        "repo_full_name": "owner/demo", "deploy_on_commit": False, "deploy_on_tag": True,
+    })
+    body = json.dumps({"ref": "refs/tags/v2.0.0", "repository": {"full_name": "owner/demo"}}).encode()
+    sig = "sha256=" + hmac.new(b"gh-secret", body, hashlib.sha256).hexdigest()
+    resp = client.post("/webhook/github", base_url="https://deploy.example.com", data=body,
+                       content_type="application/json", headers={"X-GitHub-Event": "push", "X-Hub-Signature-256": sig})
+    assert resp.status_code == 202
+    assert resp.get_json()["apps"] == ["demo"]
+    assert services["jobs"].list("pending")[0].payload == {"tag": "v2.0.0"}
+
+
+def test_edit_validation_error_preserves_unchecked_trigger_checkboxes(web):
+    client, _ = web
+    resp = client.post("/apps/demo/edit", base_url="https://deploy.example.com", data={
+        "csrf_token": csrf(client), "method": "manual", "repo_url": "https://example.com/demo.git",
+        "subdomain": "demo", "port": "0", "branch": "main",
+        "deploy_on_commit_present": "1", "deploy_on_tag_present": "1", "deploy_on_tag": "1",
+    })
+    assert resp.status_code == 400
+    assert not re.search(r'id="deploy_on_commit"[^>]*checked', resp.text)
+    assert re.search(r'id="deploy_on_tag"[^>]*checked', resp.text)
+
+
+def test_index_shows_docker_source_and_short_commit_sha(web):
+    client, services = web
+    full_sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+    services["apps"].activate("demo", {**config(), "container": "old", "sha": full_sha})
+    job_id = services["jobs"].enqueue("demo", "deploy")
+    services["jobs"].finish(job_id, summary=full_sha)
+    services["apps"].create({
+        **config("pg", "pg.apps.example.com"), "method": "image", "image": "postgres:16-alpine",
+        "branch": "", "is_public": False,
+    })
+    services["apps"].activate("pg", {
+        **config("pg", "pg.apps.example.com"), "method": "image", "image": "postgres:16-alpine",
+        "branch": "", "is_public": False, "container": "pg-c", "sha": "16-alpine",
+    })
+
+    page = client.get("/", base_url="https://deploy.example.com").text
+    assert "<code>a1b2c3d4</code>" in page
+    assert full_sha not in page
+    assert "postgres:16-alpine" in page
+    assert "· docker" in page
+    assert "16-alpine" in page
+
+    apps_json = {a["name"]: a for a in client.get("/apps.json", base_url="https://deploy.example.com").get_json()["apps"]}
+    assert apps_json["demo"]["sha"] == "a1b2c3d4"
+    assert apps_json["pg"]["method"] == "image"
+    assert apps_json["pg"]["image"] == "postgres:16-alpine"
+    assert apps_json["pg"]["sha"] == "16-alpine"
+
+    log_json = client.get("/apps/demo/log.json", base_url="https://deploy.example.com").get_json()
+    assert log_json["jobs"][0]["summary"] == "a1b2c3d4"
+
+    services["apps"].activate("demo", {**config(), "container": "old", "sha": "v1.2.3-beta.1"})
+    apps_json = {a["name"]: a for a in client.get("/apps.json", base_url="https://deploy.example.com").get_json()["apps"]}
+    assert apps_json["demo"]["sha"] == "v1.2.3-beta.1"

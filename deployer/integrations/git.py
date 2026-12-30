@@ -35,7 +35,7 @@ class GitRepository:
                 "-C", str(repo), "remote", "set-url", "origin", self.source_url(config)],
                 description="scrub legacy repository credentials")
 
-    def prepare(self, config, job_id, log):
+    def prepare(self, config, job_id, log, ref=None):
         name = config["name"]
         repo = self.directory / "repos" / name
         context = self.directory / "builds" / str(job_id)
@@ -57,7 +57,7 @@ class GitRepository:
             helper.chmod(0o700)
             env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": str(helper),
                    "GIT_AUTH_TOKEN": token, "GIT_AUTH_USER": "oauth2" if config.get("provider") == "gitlab" else "x-access-token"}
-            self.runner.run(prefix + ["fetch", "--depth", "1", "origin", config["branch"]], log,
+            self.runner.run(prefix + ["fetch", "--depth", "1", "origin", ref or config["branch"]], log,
                             env=env, secrets=[token], description="fetch repository")
         self.runner.run(prefix + ["reset", "--hard", "FETCH_HEAD"], log, description="checkout revision")
         self.runner.run(prefix + ["clean", "-fdx"], log, description="clean checkout")

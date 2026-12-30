@@ -5,6 +5,7 @@ import hmac
 from flask import Blueprint, abort, request
 
 from . import services
+from .validation import valid_git_ref
 
 bp = Blueprint("webhooks", __name__)
 
@@ -14,9 +15,24 @@ def signed(secret):
     return hmac.compare_digest(request.headers.get("X-Hub-Signature-256", ""), expected)
 
 
-def enqueue(name):
+def _trigger_payload(app, payload):
+    if payload.get("deleted") or payload.get("after") == "0" * 40:
+        return None
+    ref = payload.get("ref")
+    if not isinstance(ref, str):
+        return None
+    if app.get("deploy_on_commit", True) and ref == f"refs/heads/{app['branch']}":
+        return {}
+    if app.get("deploy_on_tag", False) and ref.startswith("refs/tags/"):
+        tag = ref.removeprefix("refs/tags/")
+        if valid_git_ref(tag):
+            return {"tag": tag}
+    return None
+
+
+def enqueue(name, payload=None):
     try:
-        return services()["jobs"].enqueue(name, "deploy")
+        return services()["jobs"].enqueue(name, "deploy", payload=payload)
     except ValueError as error:
         abort(409, str(error))
 
@@ -38,9 +54,10 @@ def github():
         abort(400)
     triggered = []
     for app in services()["apps"].list():
-        if app["method"] == "github_app" and app.get("repo_full_name") == repository.get("full_name") and payload.get("ref") == f"refs/heads/{app['branch']}":
-            if not app["delete_requested"]:
-                enqueue(app["name"]); triggered.append(app["name"])
+        if app["method"] == "github_app" and app.get("repo_full_name") == repository.get("full_name") and not app["delete_requested"]:
+            trigger = _trigger_payload(app, payload)
+            if trigger is not None:
+                enqueue(app["name"], trigger); triggered.append(app["name"])
     return {"status":"queued", "apps":triggered}, 202
 
 
@@ -55,7 +72,8 @@ def manual(name):
     payload = request.get_json(silent=True) or {}
     if not isinstance(payload, dict):
         abort(400)
-    if payload.get("ref") != f"refs/heads/{app['branch']}":
+    trigger = _trigger_payload(app, payload)
+    if trigger is None:
         return {"status":"ignored"}, 200
-    job_id = enqueue(name)
+    job_id = enqueue(name, trigger)
     return {"status":"queued", "job_id":job_id}, 202

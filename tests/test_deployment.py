@@ -123,6 +123,51 @@ def test_push_during_build_runs_followup(system):
     assert len(jobs.list("done")) == 2
 
 
+def test_tag_deploy_uses_tag_as_display_ref_and_survives_coalesce_and_retry(tmp_path):
+    from deployer.config import Settings
+    from deployer.deployment.service import DeploymentService
+    from deployer.deployment.worker import Worker
+
+    apps, jobs = store(tmp_path)
+    apps.create(config())
+    seen = {}
+
+    class TagGit(FakeGit):
+        def prepare(self, conf, job_id, log, ref=None):
+            seen["ref"] = ref
+            return "a" * 40, self.directory
+
+    class TagDocker(FakeDocker):
+        def build(self, image, context, log, secrets=()):
+            seen["image"] = image
+
+    settings = Settings(tmp_path, "apps.example.com", "test@example.com", "password", "secret")
+    service = DeploymentService(settings, apps, jobs, TagGit(tmp_path), TagDocker(), FakeRouter())
+    worker = Worker(service, apps, jobs)
+
+    # Coalescing updates pending trigger to the latest one.
+    first = jobs.enqueue("demo", "deploy", payload={})
+    second = jobs.enqueue("demo", "deploy", payload={"tag": "release/v1.0.0"})
+    assert first == second
+    claimed = jobs.claim()
+    assert claimed.payload["tag"] == "release/v1.0.0"
+
+    # Retry preserves tag payload.
+    jobs.retry(claimed.id)
+    assert jobs.get(claimed.id).payload == {"tag": "release/v1.0.0"}
+
+    worker.step()
+    assert seen["ref"] == "refs/tags/release/v1.0.0"
+    assert seen["image"] == "deployer-demo:" + "a" * 40
+    assert apps.get("demo")["active"]["sha"] == "release/v1.0.0"
+    assert jobs.get(claimed.id).summary == "release/v1.0.0"
+
+    # Subsequent branch deploy clears pending tag if coalesced over an unstarted tag job.
+    jobs.enqueue("demo", "deploy", payload={"tag": "v2.0.0"})
+    jobs.enqueue("demo", "deploy", payload={})
+    assert "tag" not in jobs.claim().payload
+
+
 def test_delete_during_build_prevents_candidate_activation(system):
     apps, jobs, docker, router, service, worker = system
     jobs.enqueue("demo", "deploy")

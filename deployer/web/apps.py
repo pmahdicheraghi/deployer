@@ -22,6 +22,11 @@ _SINCE_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z")
 _LOG_LINE_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})) ?(.*)", re.S)
 _DEPLOY_JOB_RE = re.compile(r"^Job \d+: deploy\b", re.M)
 _ANY_JOB_RE = re.compile(r"^Job \d+: ", re.M)
+_COMMIT_SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
+
+
+def short_ref(value):
+    return value[:8] if value and _COMMIT_SHA_RE.fullmatch(value) else (value or "")
 
 
 def get_app(name):
@@ -48,7 +53,7 @@ def presentation(app):
     status = "deleting" if app["delete_requested"] else ("deploying" if any(j.kind == "deploy" and j.state == "running" for j in jobs)
         else "queued" if jobs else "failed" if app["status"] == "failed" else runtime if active else "new")
     return {**app, "live": status, "runtime": runtime, "active_domain": active.get("domain", "") if active else app.get("domain", ""),
-            "sha": active.get("sha", "") if active else "", "deployed_at": active.get("deployed_at", 0) if active else 0}
+            "sha": short_ref(active.get("sha", "")) if active else "", "deployed_at": active.get("deployed_at", 0) if active else 0}
 
 
 @bp.get("/")
@@ -72,6 +77,7 @@ def list_json():
             "has_active": bool(item["active"]),
             "is_public": item.get("is_public", True),
             "method": item["method"],
+            "image": item.get("image", ""),
             "repo_full_name": item.get("repo_full_name", ""),
             "provider": item.get("provider", ""),
             "branch": item.get("branch", ""),
@@ -105,6 +111,7 @@ def new():
     settings = services()["settings"]
     return render_template("form.html", **form_context(dict(port=80, provider="github",
         method="github_app" if settings.github_enabled else "manual", is_public=True, network=settings.network,
+        deploy_on_commit=True, deploy_on_tag=False,
         installation_id=request.args.get("installation_id", "")), False))
 
 
@@ -162,7 +169,7 @@ def _serialize_job(job, secrets):
         "state": job.state,
         "stage": job.stage,
         "error": redact(job.error, secrets) if job.error else "",
-        "summary": job.summary,
+        "summary": short_ref(job.summary),
         "created_at": job.created_at,
         "started_at": job.started_at,
         "finished_at": job.finished_at,

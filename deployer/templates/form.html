@@ -95,6 +95,23 @@ Expose with public domain (Nginx + HTTPS)
 <div><label>Container port</label><input name="port" id="port" value="{{ app.port or 80 }}" oninput="this.dataset.userSet='1'" required></div>
 </div>
 
+<div id="auto_deploy_fields" style="margin-top:16px">
+{% set commit_checked = (request.form.get('deploy_on_commit') in ('1', 'true', 'True', 'on')) if 'deploy_on_commit_present' in request.form else app.get('deploy_on_commit', True) %}
+{% set tag_checked = (request.form.get('deploy_on_tag') in ('1', 'true', 'True', 'on')) if 'deploy_on_tag_present' in request.form else app.get('deploy_on_tag', False) %}
+<label style="margin:0 0 6px;font-weight:600">Automatic deploy</label>
+<input type="hidden" name="deploy_on_commit_present" value="1">
+<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:4px 0;font-weight:400">
+<input type="checkbox" name="deploy_on_commit" id="deploy_on_commit" value="1" style="width:auto;margin:0" {{ 'checked' if commit_checked }}>
+On push to branch (commit)
+</label>
+<input type="hidden" name="deploy_on_tag_present" value="1">
+<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:4px 0;font-weight:400">
+<input type="checkbox" name="deploy_on_tag" id="deploy_on_tag" value="1" style="width:auto;margin:0" {{ 'checked' if tag_checked }}>
+On tag push
+</label>
+<small class="mut">Uncheck both to allow manual deployments only.</small>
+</div>
+
 <div style="margin-top:16px">
 <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600">
 <input type="checkbox" name="stateful" id="stateful" value="1" style="width:auto;margin:0" onchange="this.dataset.userSet='1';toggleStateful()" {{ 'checked' if app.stateful }}>
@@ -183,6 +200,7 @@ function toggleMethod(){
   const manual = document.getElementById('manual_fields');
   const img = document.getElementById('image_fields');
   const branchContainer = document.getElementById('branch_container');
+  const autoDeploy = document.getElementById('auto_deploy_fields');
 
   if(gh) gh.style.display = (m === 'github_app') ? '' : 'none';
   if(manual) manual.style.display = (m === 'manual') ? '' : 'none';
@@ -190,9 +208,11 @@ function toggleMethod(){
 
   if(m === 'image'){
     if(branchContainer) branchContainer.style.display = 'none';
+    if(autoDeploy) autoDeploy.style.display = 'none';
     onImageChange();
   } else {
     if(branchContainer) branchContainer.style.display = '';
+    if(autoDeploy) autoDeploy.style.display = '';
     if(m === 'manual'){
       showBranchInput();
     } else {
